@@ -2,11 +2,11 @@
 """aiset: a live office view of your Claude Code agent team, in the browser.
 
   aiset                        start on http://127.0.0.1:8765 and open the browser; if 8765 is busy,
-                               the first free port from 8766 to 8784 (or any free port)
+                               the first free port from 8766 to 8784 (or any free port). If this
+                               workspace already has an office running, its URL is shown and
+                               opened instead of starting a second one
   aiset --port 9000            use this port exactly (an error if it is busy)
   aiset --list                 list the offices running now (team, workspace, URL) and exit
-                               if this workspace already has an office running, its URL is shown
-                               and opened instead of starting a second one
   aiset --hours 24             include agents active in the last 24 hours (default 12)
   aiset --no-browser           don't open a browser tab
   aiset --brain-days 60        how far back the Brain page looks (default 30)
@@ -51,7 +51,7 @@ if not (os.environ.get("AISET_WORKSPACE") or os.environ.get("AGENT_OFFICE_WORKSP
     if _known:
         os.environ["AISET_WORKSPACE"] = _known[0]["path"]
         _picked = _known
-from . import brain, brief_index, notify, settings, sync_names, workspace  # noqa: E402
+from . import brain, brief_index, settings, sync_names, workspace  # noqa: E402
 from .core import Office, board_detail, task_detail, task_routes  # noqa: E402
 
 
@@ -221,10 +221,6 @@ class Handler(BaseHTTPRequestHandler):
             if path.endswith("mermaid"):
                 return self._send(200, archmap.mermaid(data, bool(q.get("all"))).encode(), "text/plain; charset=utf-8")
             return self._send(200, json.dumps(data).encode(), "application/json")
-        if path == "/api/notifications":
-            cfg = notify.settings(workspace.TEAM)
-            items = notify.recent(workspace.TEAM) if cfg["office"] else []
-            return self._send(200, json.dumps({"enabled": cfg["office"], "items": items}).encode(), "application/json")
         if path == "/api/settings":
             with self.lock:
                 return self._send(200, json.dumps(self.settings_payload()).encode(), "application/json")
@@ -318,16 +314,17 @@ def bind_office(port):
     """An OfficeServer on 127.0.0.1. With port None (not given), a busy DEFAULT_PORT moves on."""
     if port is not None:
         return OfficeServer(("127.0.0.1", port), Handler)
-    for candidate in list(range(DEFAULT_PORT, DEFAULT_PORT + PORT_TRIES)) + [0]:
+    for candidate in range(DEFAULT_PORT, DEFAULT_PORT + PORT_TRIES):
         try:
             return OfficeServer(("127.0.0.1", candidate), Handler)
         except OSError as e:
-            if candidate == 0 or not (e.errno == errno.EADDRINUSE or isinstance(e, PermissionError)):
+            if not (e.errno == errno.EADDRINUSE or isinstance(e, PermissionError)):
                 raise
+    return OfficeServer(("127.0.0.1", 0), Handler)  # all of them busy: the system picks a free port
 
 
 def print_running():
-    offices = running.running()
+    offices = running.running(check=True)  # a record left by a closed tab whose pid was reused is dropped
     if not offices:
         print("No aiset office is running.")
         return
@@ -397,7 +394,6 @@ def main():
     except OSError as e:
         entry = None
         print(f"   (not listed in aiset --list: {e})")
-    threading.Thread(target=notify.watch_boards, args=(workspace.TEAM,), daemon=True, name="board-watch").start()
     if not args.no_browser:
         threading.Timer(0.5, lambda: webbrowser.open(url)).start()
     try:
