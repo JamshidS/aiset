@@ -106,13 +106,87 @@ class NudgeTest(unittest.TestCase):
         self.assertIsNone(self.suggest("Bash", {"command": "python teammap.py symbol BeanService; grep -rn BeanService app"}, self.api))
         self.assertIsNone(self.suggest("Bash", {"command": "pytest -q"}, self.api))
 
+    def test_guard_blocks_whole_reads_of_big_files(self):
+        huge = os.path.join(self.api, "app", "huge.py")
+        with open(huge, "w", encoding="utf-8") as f:
+            f.write("".join(f"def g{i}():\n    return '{'x' * 60}'\n\n" for i in range(600)))
+        g = lambda tool, inp, cwd=None, cap=nudge.READ_CAP: nudge.guard(self.ws, tool, inp, cwd or self.ws, "teammap", cap)
+        msg = g("Read", {"file_path": huge})
+        self.assertIn("huge.py is", msg)
+        self.assertIn("`teammap outline huge.py`", msg)
+        self.assertIsNone(g("Read", {"file_path": huge, "offset": 1, "limit": 80}))
+        self.assertIsNone(g("Read", {"file_path": self.big}))  # long but small: only the teammap hint
+        self.assertIsNone(g("Read", {"file_path": huge}, cap=0))  # readCap 0: off
+        self.assertIn("huge.py is", g("Bash", {"command": f'cd "{self.api}" && cat app/huge.py'}))
+        self.assertIsNone(g("Bash", {"command": "cat app/huge.py | head -40"}, self.api))
+        # a long brief with an index points at the index
+        brief = os.path.join(self.ws, "brief.md")
+        with open(brief, "w", encoding="utf-8") as f:
+            f.write("x" * 40_000)
+        with open(os.path.join(self.ws, "brief.index.md"), "w", encoding="utf-8") as f:
+            f.write("# index\n")
+        self.assertIn("`brief.index.md` first", g("Read", {"file_path": brief}))
+
+    def test_guard_blocks_session_transcripts(self):
+        projects = os.path.join(self.tmp.name, "claude", "projects")
+        os.makedirs(os.path.join(projects, "p"))
+        session = os.path.join(projects, "p", "s.jsonl")
+        with open(session, "w", encoding="utf-8") as f:
+            f.write("{}\n")
+        with patch.object(nudge, "PROJECTS", projects):
+            self.assertIn("handoff/<agent-id>.md", nudge.guard(self.ws, "Read", {"file_path": session}, self.ws))
+            self.assertIsNone(nudge.guard(self.ws, "Read", {"file_path": session, "offset": 1, "limit": 5}, self.ws))
+
+    def test_config_from_roster(self):
+        self.assertEqual(nudge.config(self.ws), (nudge.READ_CAP, nudge.CONTEXT_BUDGET))
+        os.makedirs(os.path.join(self.ws, ".claude", "team"))
+        with open(os.path.join(self.ws, ".claude", "team", "roster.json"), "w", encoding="utf-8") as f:
+            json.dump({"readCap": 0, "contextBudget": "lots"}, f)
+        self.assertEqual(nudge.config(self.ws), (0, nudge.CONTEXT_BUDGET))  # a bad value falls back
+
+    def write_transcript(self, path, ctx, extra=""):
+        os.makedirs(os.path.dirname(path), exist_ok=True)
+        turn = {"type": "assistant", "message": {"id": "m1", "model": "claude-opus-5-5", "usage": {
+            "input_tokens": 10, "cache_creation_input_tokens": 1000, "cache_read_input_tokens": ctx - 1010}}}
+        synthetic = {"type": "assistant", "message": {"id": "m2", "model": "<synthetic>", "usage": {"input_tokens": 0}}}
+        with open(path, "w", encoding="utf-8") as f:
+            f.write(json.dumps(turn) + "\n" + json.dumps(synthetic) + "\n" + extra)
+
+    def test_context_budget_note(self):
+        main = os.path.join(self.tmp.name, "proj", "sess.jsonl")
+        self.write_transcript(main, 160_000)
+        self.assertEqual(nudge.context_size(main), 160_000)  # the synthetic turn after it doesn't count
+        key, note = nudge.budget_note({"transcript_path": main}, 150_000)
+        self.assertEqual(key, "ctx1:sess.jsonl")
+        self.assertIn("about 160k tokens", note)
+        self.assertIsNone(nudge.budget_note({"transcript_path": main}, 200_000))
+        self.assertIsNone(nudge.budget_note({"transcript_path": main}, 0))
+        self.assertTrue(nudge.budget_note({"transcript_path": main}, 80_000)[0].startswith("ctx2:"))
+        # a subagent's call is measured on its own transcript, found by agent_id or by the tool_use id
+        sub = os.path.join(self.tmp.name, "proj", "sess", "subagents", "agent-a1.jsonl")
+        self.write_transcript(sub, 20_000, json.dumps({"type": "assistant", "message": {"content": [
+            {"type": "tool_use", "id": "toolu_9", "name": "Read"}]}}) + "\n")
+        self.assertIsNone(nudge.budget_note({"transcript_path": main, "agent_id": "a1"}, 150_000))
+        self.assertEqual(nudge.transcript_of({"transcript_path": main, "tool_use_id": "toolu_9"}), sub)
+        # subagents exist and nothing says whose call it is: no note rather than the wrong agent's size
+        self.assertIsNone(nudge.transcript_of({"transcript_path": main}))
+
+    def test_hook_denies_with_a_reason(self):
+        huge = os.path.join(self.api, "app", "huge.txt")
+        with open(huge, "w", encoding="utf-8") as f:
+            f.write("y" * 50_000)
+        out = json.loads(self.run_hook(json.dumps({"session_id": "t", "cwd": self.ws, "tool_name": "Read",
+                                                   "tool_input": {"file_path": huge}})))["hookSpecificOutput"]
+        self.assertEqual(out["permissionDecision"], "deny")
+        self.assertIn("huge.txt is 50 KB", out["permissionDecisionReason"])
+
     def run_hook(self, payload):
         p = subprocess.run([sys.executable, os.path.join(SRC, "aiset", "nudge.py"), self.ws],
                            input=payload, capture_output=True, text=True, timeout=30)
         self.assertEqual(p.returncode, 0, p.stderr)
         return p.stdout
 
-    def test_hook_output_once_per_session_and_never_a_decision(self):
+    def test_hook_hint_once_per_session(self):
         session = "test-" + uuid.uuid4().hex
         payload = json.dumps({"session_id": session, "cwd": self.ws, "tool_name": "Grep",
                               "tool_input": {"pattern": "def update_bean", "path": self.api}})
@@ -151,15 +225,41 @@ class InitHookTest(unittest.TestCase):
                 files[name] = f.read()
         return files
 
-    def test_hook_in_the_working_agents_only(self):
+    def test_hook_in_every_agent(self):
         files = self.init()
-        for name in ("api", "tester", "integration-checker"):
+        for name in ("api", "tester", "integration-checker", "pm"):
             front = files[name].split("---\n")[1]
-            self.assertIn('    - matcher: "Grep|Read|Bash"\n', front, name)
+            self.assertIn('    - matcher: "*"\n', front, name)  # every tool, for the context budget
             cmd = re.search(r"command: '(.*)'\n", front).group(1).replace("''", "'")
             self.assertIn("nudge.py", cmd)
             self.assertTrue(cmd.endswith(f' "{self.ws.replace(os.sep, "/")}"'), cmd)
-        self.assertNotIn("hooks:", files["pm"])
+
+    def test_default_models_by_role(self):
+        files = self.init()
+        model = lambda name: (re.search(r"^model: (\S+)$", files[name].split("---\n")[1], re.M) or [None, None])[1]
+        self.assertEqual(model("api"), "sonnet")
+        self.assertEqual(model("tester"), "haiku")
+        self.assertEqual(model("integration-checker"), "haiku")
+        self.assertIsNone(model("pm"))  # the PM runs on its session's model
+        self.assertIn("## Pinned models", files["pm"])
+
+    def test_default_models_fill_an_old_roster(self):
+        self.init()
+        path = os.path.join(self.ws, ".claude", "team", "roster.json")
+        with open(path, encoding="utf-8") as f:
+            roster = json.load(f)
+        for m in roster["members"]:
+            m.pop("model", None)
+        roster["members"][1]["model"] = "opus"  # a choice made in Settings stays
+        with open(path, "w", encoding="utf-8") as f:
+            json.dump(roster, f)
+        files = self.init()
+        self.assertNotIn("model:", files["tester"].split("---\n")[1])  # a re-run alone changes no model
+        files = self.init("--default-models")
+        with open(path, encoding="utf-8") as f:
+            models = {m["id"]: m.get("model") for m in json.load(f)["members"]}
+        self.assertEqual(models, {"pm": None, "api": "opus", "tester": "haiku", "integration-checker": "haiku"})
+        self.assertIn("model: haiku\n", files["tester"])
 
     def test_no_nudge_is_remembered(self):
         self.init("--no-nudge")
