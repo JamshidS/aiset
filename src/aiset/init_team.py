@@ -395,7 +395,7 @@ def nudge_hook(ws):
 
 
 def write_agents(ws, roster, repos, force):
-    from .sync_names import set_model, set_pinned
+    from .sync_names import set_kit, set_model, set_pinned
     team_dir = fwd(os.path.join(os.path.abspath(ws), ".claude", "team"))
     agents_dir = os.path.join(ws, ".claude", "agents")
     os.makedirs(agents_dir, exist_ok=True)
@@ -405,6 +405,7 @@ def write_agents(ws, roster, repos, force):
         "TEAM_NAME": roster["team"], "WS": fwd(os.path.abspath(ws)),
         "KNOWLEDGE": team_dir + "/knowledge", "BOARDS": team_dir + "/tasks", "EPISODES": team_dir + "/episodes",
         "TEAMMAP": script_command("teammap"),
+        "KIT": script_command("kit"),
         "HOOKS": nudge_hook(ws) if roster.get("nudge", True) else "",
         "REPO_LIST": "\n".join(f"- `{r['name']}` ({r['stack']})" + (f": {r['summary']}" if r["summary"] else "") for r in repos),
         "TEAM_TABLE": "\n".join(f"| `{m['id']}` | {m['name']} · {m['role']} | {', '.join(m.get('repos') or []) or m.get('duty', '')} |"
@@ -435,7 +436,7 @@ def write_agents(ws, roster, repos, force):
         if old and not any(mk in old for mk in (MARKER, *OLD_MARKERS)) and not force:
             kept.append(m["id"])
             continue
-        new = set_model(render(template, values), m.get("model"))  # the model chosen in Settings
+        new = set_kit(set_model(render(template, values), m.get("model")), m)  # model and skills from the roster
         if m["id"] == "pm":
             new = set_pinned(new, roster)
         if new != old:
