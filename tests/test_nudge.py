@@ -118,6 +118,10 @@ class NudgeTest(unittest.TestCase):
         self.assertIsNone(g("Read", {"file_path": self.big}))  # long but small: only the teammap hint
         self.assertIsNone(g("Read", {"file_path": huge}, cap=0))  # readCap 0: off
         self.assertIn("huge.py is", g("Bash", {"command": f'cd "{self.api}" && cat app/huge.py'}))
+        if os.name == "nt":  # Git Bash writes C:\x as /c/x
+            bash = "/" + huge[0].lower() + huge[2:].replace("\\", "/")
+            self.assertIn("huge.py is", g("Bash", {"command": f"cat {bash}"}))
+            self.assertIn("huge.py is", g("Read", {"file_path": bash}))
         self.assertIsNone(g("Bash", {"command": "cat app/huge.py | head -40"}, self.api))
         # a long brief with an index points at the index
         brief = os.path.join(self.ws, "brief.md")

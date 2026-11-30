@@ -219,8 +219,9 @@ def _size(path):
 def guard(ws, tool, inp, cwd, teammap="teammap", cap=READ_CAP):
     """The reason to block a tool call that would pull a whole big file into the context, or None."""
     def where(p, base=None):
-        p = os.path.expanduser(p or "")
-        return os.path.normpath(p if os.path.isabs(p) else os.path.join(base or cwd or ws, p))
+        # norm() turns Git Bash's /c/Users/... into c:/Users/..., a path Windows Python can open
+        p = norm(os.path.expanduser(p or ""))
+        return os.path.normpath(p if os.path.isabs(p) else os.path.join(norm(base or cwd or ws), p))
 
     def check(path):
         if _is_transcript(path):
