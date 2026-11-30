@@ -347,7 +347,8 @@ def main():
     ap.add_argument("--workspace", help="folder made by init_team.py, or its team name (read before argparse, see top of file)")
     args = ap.parse_args()
     if args.list:
-        return print_running()
+        print_running()
+        return
     if args.workspace and not os.path.isfile(workspace.ROSTER):
         sys.exit(f"no team in {workspace.WORKSPACE} (expected {workspace.ROSTER}).\n"
                  "Run init_team.py on it first. In Git Bash write the path with / (C:/Users/... or /c/Users/...), not \\.")
