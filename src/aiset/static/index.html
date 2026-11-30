@@ -468,6 +468,10 @@ const ago = t => { if (!t) return ""; const s = Math.max(0, Math.round(Date.now(
 const fmtTok = n => { n = n || 0; if (n >= 1e9) return (n / 1e9).toFixed(1) + "B"; if (n >= 1e6) return (n / 1e6).toFixed(1) + "M"; if (n >= 1e3) return Math.round(n / 1e3) + "k"; return String(n); };
 const mdl = (m, title) => m ? `<span class="mdl mdl-${esc(m)}" title="${esc(title || m)}">${esc(m)}</span>` : "";
 const fmtCost = c => c == null ? "" : c >= 100 ? "$" + Math.round(c) : c >= 10 ? "$" + c.toFixed(1) : "$" + c.toFixed(2);
+// context per turn; past the roster's contextBudget every tool call is expensive, so it shows in the warning colour
+const ctxTag = n => S.contextBudget && n >= S.contextBudget
+  ? `<span class="warn" title="Above the context budget (${fmtTok(S.contextBudget)}): every tool call re-sends all of it. The agent has been told to wrap up; a fresh session or agent is cheaper.">⚠ ctx ${fmtTok(n)}</span>`
+  : `ctx ${fmtTok(n)}`;
 const tokTitle = t => t ? `${fmtTok(t.total)} tokens${t.cost != null ? ` (≈${fmtCost(t.cost)} at list prices)` : ""} over ${t.turns} turns · fresh input ${fmtTok(t.input)} · cache write ${fmtTok(t.cacheWrite)} · cache read ${fmtTok(t.cacheRead)} · output ${fmtTok(t.output)}` : "";
 const hhmm = t => new Date(t * 1000).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
 
@@ -570,7 +574,7 @@ function memberView(m) {
   if (top?.assignedBy) meta.push(`<span>📨 from ${esc(top.assignedBy.split(" · ")[0])}</span>`);
   if (m.knowledge) meta.push(m.knowledge.exists ? `<span title="${esc(m.knowledge.file)}">📚 ${m.knowledge.lines} lines${m.knowledge.fieldNotes ? ` · ${m.knowledge.fieldNotes} notes` : ""}</span>` : `<span class="warn">📚 knowledge missing</span>`);
   if (top?.reportStatus) meta.push(`<span>🧾 ${esc(top.reportStatus)}</span>`);
-  if (top?.tokens?.total) meta.push(`<span class="tok" title="This task: ${esc(tokTitle(top.tokens))}">${mdl(top.tokens.model)} 🪙 ${fmtTok(top.tokens.total)} · ctx ${fmtTok(top.tokens.context)}</span>`);
+  if (top?.tokens?.total) meta.push(`<span class="tok" title="This task: ${esc(tokTitle(top.tokens))}">${mdl(top.tokens.model)} 🪙 ${fmtTok(top.tokens.total)} · ${ctxTag(top.tokens.context)}</span>`);
   if (m.tokens?.total && m.instances.length > 1) meta.push(`<span class="tok" title="All tasks in the window: ${esc(tokTitle(m.tokens))}">Σ ${fmtTok(m.tokens.total)}</span>`);
   return { st, bubble, task, meta: meta.join("") };
 }
@@ -610,7 +614,7 @@ function renderContractors() {
     $(".name", el).textContent = nm;
     $(".role", el).textContent = c.title;
     $(".pill", el).textContent = STATE_LABEL[c.state];
-    $(".meta", el).innerHTML = `<span>⏱ ${ago(c.mtime)}</span>${c.assignedBy ? `<span>📨 ${esc(c.assignedBy)}</span>` : ""}${c.tokens?.total ? `<span class="tok" title="${esc(tokTitle(c.tokens))}">${mdl(c.tokens.model)} 🪙 ${fmtTok(c.tokens.total)}</span>` : ""}`;
+    $(".meta", el).innerHTML = `<span>⏱ ${ago(c.mtime)}</span>${c.assignedBy ? `<span>📨 ${esc(c.assignedBy)}</span>` : ""}${c.tokens?.total ? `<span class="tok" title="${esc(tokTitle(c.tokens))}">${mdl(c.tokens.model)} 🪙 ${fmtTok(c.tokens.total)} · ${ctxTag(c.tokens.context)}</span>` : ""}`;
     el.classList.toggle("sel", selected?.id === c.key);
   }
   prune(z);

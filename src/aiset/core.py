@@ -196,6 +196,7 @@ class Transcript:
         self.totals = Counter()
         self.model = None  # family of the latest message
         self.context = 0  # prompt size of the latest message
+        self.peak = 0  # the largest prompt so far
         self.files = Counter()  # (op, path) -> count, op is "read" or "edit"
         self.trail = deque(maxlen=200)  # structured tool steps for the Brain's live view
         # task attribution (see TASK_ID): a subagent belongs to the task in its prompt, or else to the
@@ -272,6 +273,7 @@ class Transcript:
         self.usage[key] = row
         self.model = fam
         self.context = row[1] + row[2] + row[3]
+        self.peak = max(self.peak, self.context)
 
     def _switch_task(self, tid):
         for k, v in self.task_of.items():
@@ -843,6 +845,15 @@ def add_tokens(items):
     return {**{k: v for k, v in out.items() if not k.startswith("model:")}, "byModel": by_model}
 
 
+CONTEXT_BUDGET = 150_000  # tokens per turn; nudge.py tells an agent past it to wrap up, the office flags it
+
+
+def context_budget(roster):
+    """roster.json "contextBudget" (0 turns the warning off), else CONTEXT_BUDGET."""
+    v = (roster or {}).get("contextBudget", CONTEXT_BUDGET)
+    return v if isinstance(v, int) and not isinstance(v, bool) and v >= 0 else CONTEXT_BUDGET
+
+
 class Office:
     def __init__(self, roster, hours=12):
         self.roster = roster
@@ -1042,6 +1053,7 @@ class Office:
             "members": members, "contractors": contractors[:12], "sessions": sessions[:10],
             "tasks": tasks[:60], "feed": feed[:120], "boards": board_list, "pmTasks": pm_tasks[:30],
             "helpers": self.roster.get("helpers"),
+            "contextBudget": context_budget(self.roster),
         }
 
     def detail(self, key):

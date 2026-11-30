@@ -1,7 +1,8 @@
-"""The `aiset` command: `aiset run <issue> ...` works a GitHub issue (aiset.run); anything else starts the office.
+"""The `aiset` command: `aiset run <issue> ...` works a GitHub issue (aiset.run), `aiset usage` reports where the
+tokens went (aiset.usage); anything else starts the office.
 
-server.py settles the workspace from sys.argv when it's imported, so `run` is dispatched before it is.
-The office takes no positional arguments, so `run` can't be mistaken for one of its options.
+server.py settles the workspace from sys.argv when it's imported, so `run` and `usage` are dispatched before it is.
+The office takes no positional arguments, so neither can be mistaken for one of its options.
 """
 import os
 import sys
@@ -15,6 +16,9 @@ def main():
     if len(sys.argv) > 1 and sys.argv[1] == "run":
         from .run.cli import main as run_main
         return run_main(sys.argv[2:])
+    if len(sys.argv) > 1 and sys.argv[1] == "usage":
+        from .usage import main as usage_main
+        return usage_main(sys.argv[2:])
     from .server import main as serve
     serve()
 
