@@ -1,14 +1,12 @@
-"""P8 board slug and branch name from an issue number and title.
+"""P8 board slug and branch name from an issue number and title (interfaces.md "P8").
 
-STUB: lowercase, every run of characters other than a-z/0-9 becomes one `-`; the slug is cut to max_len at the
-last `-` that fits (`issue-<n>` is never cut), and the branch name to its own max_len. No NFKD yet (so
-`İstanbul` loses its first letter). The full rules (NFKD + ASCII, cut at the last `-` within max_len,
-`issue-<n>` never cut, valid git ref, matches core.TASK_ID with a date prefix) are the contributor issue:
-board 2026-10-29-aiset-run-design, issues/09-p8-names.md, interfaces.md "P8". Keep the signatures.
+The title is NFKD-folded to ASCII, lowercased, and every run of other characters becomes one `-`. The slug is cut
+to max_len at the last `-` that fits (`issue-<n>` is never cut), and the branch name to its own max_len.
 """
 from __future__ import annotations
 
 import re
+import unicodedata
 
 
 def _cut(head: str, words: str, max_len: int) -> str:
@@ -22,11 +20,16 @@ def _cut(head: str, words: str, max_len: int) -> str:
     return f"{head}-{words}" if words else head
 
 
+def _words(title: str) -> str:
+    """NFKD-fold the title to ASCII (accents become combining marks and are dropped), lowercase, and turn every
+    run of other characters into one `-`. Used by both board_slug and branch_name."""
+    folded = unicodedata.normalize("NFKD", title or "").encode("ascii", "ignore").decode("ascii")
+    return re.sub(r"[^a-z0-9]+", "-", folded.lower()).strip("-")
+
+
 def board_slug(number: int, title: str, *, max_len: int = 40) -> str:
-    words = re.sub(r"[^a-z0-9]+", "-", (title or "").lower()).strip("-")
-    return _cut(f"issue-{number}", words, max_len)
+    return _cut(f"issue-{number}", _words(title), max_len)
 
 
 def branch_name(number: int, title: str, *, prefix: str = "aiset/", max_len: int = 60) -> str:
-    words = re.sub(r"[^a-z0-9]+", "-", (title or "").lower()).strip("-")
-    return prefix + _cut(f"issue-{number}", words, max_len - len(prefix))
+    return prefix + _cut(f"issue-{number}", _words(title), max_len - len(prefix))
