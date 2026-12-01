@@ -53,6 +53,27 @@ Give the PM its first task:
 
 <br>
 
+## Working on two projects at once
+
+Each project gets its own team and PM launcher. Open one terminal per project:
+
+```sh
+aiset-init ~/work/shop --team shop
+aiset-init ~/work/blog --team blog
+# terminal 1                                       # terminal 2
+shop-pm                                            blog-pm
+```
+
+Each office runs on its own port: the first `aiset` takes **http://127.0.0.1:8765**, the next
+one the first free port after it (8766, 8767, ...). It prints its URL, and `aiset --list` shows
+every running office with its team, workspace and URL. Starting `aiset` again for a workspace
+that already has one running opens that office instead of a second copy. An explicit `--port`
+is used as given and fails if it is busy.
+
+### Tab titles
+
+`<team>-pm` puts the team name in the terminal tab title and sets `CLAUDE_CODE_DISABLE_TERMINAL_TITLE=1`, so Claude Code doesn't replace it with "pm". Launchers made by an older aiset don't do this yet: run `aiset-init <folder> --team <team>` again to rewrite yours (the roster, knowledge briefs and settings are kept).
+
 ## Why aiset
 
 Coding agents start every session from zero. They re-read the same files, rediscover the same conventions and repeat the same investigations, and you can't see what they're doing until they're done.
