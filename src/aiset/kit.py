@@ -133,10 +133,36 @@ def search(words, limit=10):
 
 # -- assignments ----------------------------------------------------------------------------------------------
 
+# Skill and connector names go into the agent file's YAML frontmatter (`tools:`) and, with their why, into its body.
+# The CLI's input may come from the PM, which reads repo docs, so it is untrusted: a newline there could add a
+# frontmatter key such as `hooks:`, which Claude Code runs. Same rules as team.KIT_NAME / team.CONTROL (on the
+# feat/pm-led-team-setup branch); MCP server names may also hold spaces, as `claude mcp list` shows
+# "claude.ai Claude Docs". Use with fullmatch: with match, `$` would accept a trailing newline.
+KIT_NAME = re.compile(r"^[A-Za-z0-9_][A-Za-z0-9_.:@/-]{0,99}$")
+MCP_NAME = re.compile(r"^[A-Za-z0-9_][A-Za-z0-9_.:@/ -]{0,99}$")
+MCP_TOOL = re.compile(r"^mcp__[A-Za-z0-9_-]{1,95}$")
+CONTROL = re.compile(r"[\x00-\x1f\x7f]")
+UNSAFE = re.compile(r'["\\\x00-\x1f\x7f]')  # breaks a YAML line or a double-quoted value (quote, escape, newline)
+
+
+def safe_name(name, mcp=False):
+    """True when a skill (or, with mcp, a connector) name can go into an agent file as it is."""
+    if not isinstance(name, str):
+        return False
+    if mcp:
+        return bool(MCP_TOOL.fullmatch(name) if name.startswith("mcp__") else MCP_NAME.fullmatch(name))
+    return bool(KIT_NAME.fullmatch(name))
+
+
+def safe_why(why):
+    return isinstance(why, str) and not UNSAFE.search(why)
+
+
 def mcp_prefix(server):
-    """The `tools:` entry that allows every tool of an MCP server: mcp__<name with other characters as _>."""
+    """The `tools:` entry that allows every tool of an MCP server: mcp__<name with other characters as _>.
+    An mcp__ name is kept as given (one tool, or a server's prefix), with the same characters replaced."""
     if server.startswith("mcp__"):
-        return server
+        server = server[len("mcp__"):]
     return "mcp__" + re.sub(r"[^A-Za-z0-9_-]", "_", server)
 
 
@@ -153,13 +179,22 @@ def change(roster, who, skills=(), mcp=(), why="", remove=False, everything=Fals
     m = member(roster, who)
     if not remove and not why.strip():
         raise KitError("say why with --why: it goes into the agent's file and the PM's table")
+    if not remove and not safe_why(why.strip()):
+        raise KitError("--why must be one line without quotes (\") or backslashes")
+    skills, mcp = [n.strip() for n in skills], [n.strip() for n in mcp]
+    for flag, names, is_mcp in (("--skill", skills, False), ("--mcp", mcp, True)):
+        for n in names:
+            if not safe_name(n, mcp=is_mcp):
+                raise KitError(f"{flag} {n!r} is not a valid name: letters, digits and _ . : @ / - "
+                               f"({'spaces too; ' if is_mcp else ''}plugin skills as <plugin>:<skill>), one line, "
+                               "at most 100 characters")
     for key, names in (("skills", skills), ("mcp", mcp)):
         current = m.get(key) if isinstance(m.get(key), dict) else {}
         if remove:
             current = {} if everything else {k: v for k, v in current.items() if k not in names}
         else:
             for n in names:
-                current[n.strip()] = why.strip()
+                current[n] = why.strip()
         if current:
             m[key] = current
         else:
@@ -241,6 +276,10 @@ def main(argv=None):
     if args.workspace:
         os.environ["AISET_WORKSPACE"] = registry.resolve(args.workspace)
     elif not (os.environ.get("AISET_WORKSPACE") or registry.enclosing(os.getcwd())):
+        if args.cmd in ("add", "remove"):  # don't change some other team's agent files by guessing
+            print(f"aiset skills: no workspace here; pass --workspace <folder|team> to {args.cmd} skills or connectors",
+                  file=sys.stderr)
+            return 1
         known = registry.workspaces()
         if known:
             os.environ["AISET_WORKSPACE"] = known[0]["path"]

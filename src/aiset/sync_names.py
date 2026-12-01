@@ -55,9 +55,12 @@ def set_kit(text, member):
     `mcp__<server>` in the frontmatter `tools:` line, and a section that names them. Without any, both go.
 
     An agent file without a `tools:` line already has every tool; only the section changes then."""
-    from .kit import mcp_prefix
+    from .kit import mcp_prefix, safe_name, safe_why
     skills = member.get("skills") if isinstance(member.get("skills"), dict) else {}
     mcp = member.get("mcp") if isinstance(member.get("mcp"), dict) else {}
+    # roster.json may have been edited by hand or by an older aiset: what `aiset skills add` would refuse is skipped
+    skills = {k: v for k, v in skills.items() if safe_name(k) and safe_why(v)}
+    mcp = {k: v for k, v in mcp.items() if safe_name(k, mcp=True) and safe_why(v)}
     m = re.match(r"^---\r?\n(.*?\r?\n)---\r?\n", text, re.S)
     if m:
         front = m.group(1)

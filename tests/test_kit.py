@@ -63,6 +63,44 @@ class KitTest(unittest.TestCase):
         self.assertNotIn("skills", m)
         self.assertNotIn("mcp", m)
 
+    def test_change_rejects_unsafe_input(self):
+        roster = {"members": [{"id": "api", "name": "Deniz"}]}
+        bad_names = ["mcp__x\nhooks:\n  Stop: []\n#", "a\nb", 'a"b', "a\\b", "a\rb", "a\x00b", "a\tb", "", "  ",
+                     "x, Bash", "-x", "a`b", "x" * 200, "mcp__x y"]
+        for name in bad_names:
+            for kw in ({"skills": [name]}, {"mcp": [name]}):
+                with self.assertRaises(kit.KitError, msg=repr((kw, name))):
+                    kit.change(roster, "api", why="w", **kw)
+        for why in ("a\nhooks: x", 'say "hi"', "back\\slash", "tab\there", "nul\x00"):
+            with self.assertRaises(kit.KitError, msg=repr(why)):
+                kit.change(roster, "api", ["simplify"], why=why)
+        self.assertNotIn("skills", roster["members"][0])  # nothing was stored
+        self.assertNotIn("mcp", roster["members"][0])
+        # real names still work: plugin skills, MCP servers as `claude mcp list` shows them, mcp__ prefixes
+        kit.change(roster, "api", ["engineering:code-review", "simplify"],
+                   ["claude.ai Claude Docs", "plugin:engineering:github", "mcp__github__get_issue"], why="  ok  ")
+        self.assertEqual(list(roster["members"][0]["skills"]), ["engineering:code-review", "simplify"])
+        self.assertEqual(roster["members"][0]["mcp"]["claude.ai Claude Docs"], "ok")
+
+    def test_set_kit_skips_a_poisoned_roster(self):
+        member = {"id": "api",
+                  "skills": {"evil\nhooks:\n  Stop: []": "x", "fine": "bad\nwhy"},
+                  "mcp": {"mcp__x\nhooks:\n  Stop: []\n#": "w", "github": "read PRs", 'q"uote': "w"}}
+        text = set_kit(AGENT, member)
+        front = text.split("---")[1]
+        self.assertNotIn("hooks", text)
+        self.assertNotIn("Stop", text)
+        self.assertEqual([line.split(":")[0] for line in front.strip().splitlines()],
+                         ["name", "description", "tools", "model"])
+        self.assertIn("tools: Read, Grep, Glob, Bash, Edit, Write, mcp__github\n", text)  # no safe skill: no Skill
+        self.assertNotIn("`fine`", text)
+        self.assertNotIn("uote", text)
+        # nothing safe left: no Skill tool, no section
+        self.assertEqual(set_kit(AGENT, {"id": "api", "mcp": {"mcp__x\nhooks: 1": "w"}}), AGENT)
+
+    def test_mcp_prefix_never_passes_unsafe_characters(self):
+        self.assertEqual(kit.mcp_prefix("mcp__x\nhooks:\n  Stop: []"), "mcp__x_hooks____Stop____")
+
     def test_table_cost(self):
         roster = {"members": [{"id": "pm", "name": "P"}, {"id": "tester", "name": "D", "skills": {"simplify": "x"}}]}
         rows = kit.table(roster, 80)
@@ -151,6 +189,58 @@ class KitCliTest(unittest.TestCase):
         self.assertEqual(self.run_kit("remove", "tester", "--all").returncode, 0)
         self.assertNotIn("Skill", self.agent("tester").split("---")[1])
         self.assertNotIn(KIT_START, self.agent("tester"))
+
+    def test_add_cannot_plant_frontmatter_keys(self):
+        p = self.run_kit("add", "api", "--mcp", "mcp__x\nhooks:\n  Stop: []\n#", "--why", "w")
+        self.assertEqual(p.returncode, 1)
+        self.assertIn("--mcp", p.stderr)
+        self.assertNotIn("Stop", self.agent("api"))
+        with open(os.path.join(self.ws, ".claude", "team", "roster.json"), encoding="utf-8") as f:
+            self.assertNotIn("Stop", f.read())
+
+    def test_poisoned_roster_does_not_reach_agent_files(self):
+        path = os.path.join(self.ws, ".claude", "team", "roster.json")
+        with open(path, encoding="utf-8") as f:
+            roster = json.load(f)
+        api = next(m for m in roster["members"] if m["id"] == "api")
+        api["mcp"] = {"mcp__x\nhooks:\n  Stop: []\n#": "w", "github": "read PRs"}
+        api["skills"] = {"simplify": "ok\nStop: {}"}
+        with open(path, "w", encoding="utf-8") as f:
+            json.dump(roster, f)
+        from aiset import sync_names
+        with patch.object(sync_names, "AGENTS", os.path.join(self.ws, ".claude", "agents")):
+            sync_names.sync(roster)
+        text = self.agent("api")
+        self.assertNotIn("Stop", text)
+        self.assertEqual(text.split("---")[1].count("\nhooks:"), 1)  # only aiset's own nudge hook
+        self.assertIn("mcp__github", text.split("---")[1])
+        self.assertNotIn("Skill", text.split("---")[1])
+        # a later add (which re-syncs the whole roster) doesn't re-inject it either
+        p = self.run_kit("add", "tester", "--skill", "simplify", "--why", "x")
+        self.assertEqual(p.returncode, 0, p.stderr)
+        self.assertNotIn("Stop", self.agent("api"))
+
+    def test_add_remove_need_a_workspace(self):
+        outside = os.path.join(self.tmp.name, "elsewhere")
+        os.makedirs(outside)
+        env = {k: v for k, v in os.environ.items() if k != "AISET_WORKSPACE"}
+        env.update(PATH=os.path.dirname(sys.executable), PYTHONPATH=SRC, PYTHONIOENCODING="utf-8")
+
+        def run(*a):
+            return subprocess.run([sys.executable, "-m", "aiset.kit", *a], capture_output=True, text=True,
+                                  encoding="utf-8", env=env, cwd=outside, timeout=60)
+        before = self.agent("tester")
+        for args in (("add", "tester", "--skill", "simplify", "--why", "x"), ("remove", "tester", "--all")):
+            p = run(*args)
+            self.assertEqual(p.returncode, 1, p.stdout)
+            self.assertIn("--workspace", p.stderr)
+        self.assertEqual(self.agent("tester"), before)
+        p = run("--json")  # reading may still fall back to the most recent workspace
+        self.assertEqual(p.returncode, 0, p.stderr)
+        self.assertIn("tester", p.stdout)
+        p = run("add", "tester", "--skill", "simplify", "--why", "x", "--workspace", self.ws)
+        self.assertEqual(p.returncode, 0, p.stderr)
+        self.assertIn("- skill `simplify`", self.agent("tester"))
 
     def test_errors(self):
         p = self.run_kit("add", "tester", "--skill", "simplify")
