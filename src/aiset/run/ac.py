@@ -11,6 +11,7 @@ from typing import List, Optional, Tuple
 
 from .datatypes import AcItem, AcResult
 
+_TICKS = re.compile(r"`+")
 _FENCE = re.compile(r"^\s*(`{3,}|~{3,})(.*)$")
 _AC_LINE = re.compile(r"^\s*(?:(?:[-*+]|\d+[.)])\s+)?(?:\*\*(AC-\d+)(?:\*\*:|:\*\*)|(AC-\d+):)\s*(.*)$")
 _HEADING = re.compile(r"^\s{0,3}(#{1,6})\s+(.*)$")
@@ -22,20 +23,51 @@ _TITLES = {"acceptance criteria", "acceptance", "definition of done", "done when
 Found = List[Tuple[Optional[str], str, int]]  # (author id or None, raw text, 1-based line)
 
 
+def _code_spans(line: str) -> List[Tuple[int, int]]:
+    """(start, end) of inline code spans: a backtick run closed by the next run of equal length (linear time)."""
+    runs = [(m.start(), m.end()) for m in _TICKS.finditer(line)]
+    nxt: dict = {}
+    partner = [-1] * len(runs)
+    for i in range(len(runs) - 1, -1, -1):
+        size = runs[i][1] - runs[i][0]
+        partner[i] = nxt.get(size, -1)
+        nxt[size] = i
+    spans, i = [], 0
+    while i < len(runs):
+        j = partner[i]
+        if j < 0:
+            i += 1
+            continue
+        spans.append((runs[i][0], runs[j][1]))
+        i = j + 1
+    return spans
+
+
 def _strip_comments(line: str, in_comment: bool) -> Tuple[str, bool]:
-    """Remove `<!-- ... -->` spans from one line; returns (visible text, still inside a comment)."""
-    out = ""
-    while line:
+    """Remove `<!-- ... -->` spans from one line; returns (visible text, still inside a comment).
+
+    A `<!--` inside an inline code span on the same line does not open a comment.
+    """
+    spans = _code_spans(line) if "`" in line and "<!--" in line else []
+    out, pos, k = "", 0, 0
+    while pos < len(line):
         if in_comment:
-            end = line.find("-->")
+            end = line.find("-->", pos)
             if end < 0:
                 return out, True
-            line, in_comment = line[end + 3:], False
-        else:
-            start = line.find("<!--")
-            if start < 0:
-                return out + line, False
-            out, line, in_comment = out + line[:start], line[start + 4:], True
+            pos, in_comment = end + 3, False
+            continue
+        start = line.find("<!--", pos)
+        while start >= 0:
+            while k < len(spans) and spans[k][1] <= start:
+                k += 1
+            if k < len(spans) and pos <= spans[k][0] <= start < spans[k][1]:
+                start = line.find("<!--", spans[k][1])
+            else:
+                break
+        if start < 0:
+            return out + line[pos:], False
+        out, pos, in_comment = out + line[pos:start], start + 4, True
     return out, in_comment
 
 

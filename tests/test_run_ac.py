@@ -134,6 +134,18 @@ class ExtractAcTest(unittest.TestCase):
             self.assertEqual(extract_ac(f"{head}\n- [ ] t").rule, "tasklist", head)
         self.assertEqual([i.text for i in extract_ac("## Done when\n- a\n## C#\n- b").items], ["a"])
 
+    def test_comment_marker_in_inline_code_is_not_a_comment(self):
+        r = extract_ac("- [ ] use `<!--` here\n- [ ] second")
+        self.assertEqual([i.text for i in r.items], ["use `<!--` here", "second"])
+
+    def test_real_comment_after_inline_code_is_hidden(self):
+        r = extract_ac("- [ ] a `x` <!--\n- [ ] hidden\n--> b\n- [ ] c")
+        self.assertEqual([i.text for i in r.items], ["a `x`", "c"])
+
+    def test_unclosed_backtick_is_literal(self):
+        r = extract_ac("- [ ] a ` <!-- hidden --> b\n- [ ] c")
+        self.assertEqual([i.text for i in r.items], ["a ` b", "c"])
+
     def test_long_line_is_fast(self):
         # issue bodies are untrusted (up to 65536 chars); each takes milliseconds, a quadratic regex takes minutes
         n = 65536
