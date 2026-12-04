@@ -171,6 +171,12 @@ class RunFlowTest(TestCase):
         self.assertFalse(os.path.exists(self.boards))
 
     def test_full_run_publishes_after_gate2(self):
+        tokens = {"total": 1930000, "cost": 4.12}
+        publish._usage.return_value = {
+            "tokens": tokens,
+            "agents": [{"agent": "@cost-reviewer", "runs": 1, "tokens": tokens}],
+            "runs": [{"agent": "@cost-reviewer", "tokens": tokens}],
+        }
         code, out, err = self.run_cli(["123"], answers=["y", "y"])
         self.assertEqual(code, 0, err)
         bdir = self.only_board()
@@ -202,6 +208,8 @@ class RunFlowTest(TestCase):
         self.assertTrue(body.startswith("Closes #123"))
         self.assertIn("`@maintainer`", body)
         self.assertNotIn("fixes #9", body)
+        self.assertIn("\n## Cost\n$4.12 · 1.93M tokens · 1 run: `@cost-reviewer` (estimated at API list prices)\n",
+                      body)
         run = board.read_run(bdir)
         self.assertEqual((run["phase"], run["pr"], run["pushed"]), ("published", "https://github.com/o/r/pull/7", True))
         self.assertIn("gate 2 approved", board.read_text(bdir, "log.md"))
@@ -277,6 +285,30 @@ class RunFlowTest(TestCase):
         code, _, err = self.run_cli(["nonsense"])
         self.assertEqual(code, 1)
         self.assertIn("not an issue number", err)
+
+    def test_reference_forms_dry_run(self):
+        for ref in ("#123", "o/r#123", "www.github.com/o/r/issues/123/?tab=x#issuecomment-1"):
+            with self.subTest(ref=ref):
+                fetch.issue.reset_mock()
+                code, _, err = self.run_cli([ref, "--dry-run"])
+                self.assertEqual(code, 0, err)
+                fetch.issue.assert_called_once_with("o/r", 123, comments=False)
+                self.assertFalse(os.path.exists(self.boards))
+                self.assertEqual(self.claude_calls, [])
+                self.assertEqual(git(self.ws, "branch", "--show-current").strip(), "master")
+
+    def test_reference_error_messages(self):
+        for ref, message in (("https://github.com/o/r/pull/45", "#45 is a pull request, not an issue"),
+                             ("https://gitlab.com/o/r/issues/1", "only github.com issues are supported")):
+            with self.subTest(ref=ref):
+                fetch.issue.reset_mock()
+                code, _, err = self.run_cli([ref])
+                self.assertEqual(code, 1)
+                self.assertEqual(err.strip(), "aiset run: " + message)
+                fetch.issue.assert_not_called()
+                self.assertFalse(os.path.exists(self.boards))
+                self.assertEqual(self.claude_calls, [])
+                self.assertEqual(git(self.ws, "branch", "--show-current").strip(), "master")
 
     # --- gate 2 trusts neither the session nor run.json (integration check F1, F2, F10) ---
 

@@ -5,16 +5,45 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
-### Fixed
-
-- Starting the office on a busy or unavailable port now prints a concise message with a `--port 0` hint instead of a traceback (#125).
-
 ### Added
 
 - `aiset skills`: per-agent skills and connectors (MCP servers), managed by the PM as the project grows. `aiset skills` shows the assignments with why and their token cost; `inventory` lists the installed skills (with token sizes) and MCP servers; `search <words>` finds marketplace plugins; `add <agent> --skill/--mcp … --why …` and `remove` write roster.json and the agent file (`Skill` and `mcp__<server>` in its `tools:` line, plus a section naming what it may use and why). Assignments are per project; the skill library is the machine's. Changes apply from the next session, since Claude Code reads agent files when a session starts. The PM template has a "Skills and connectors" section: at session start it reviews the table, proposes changes in a table (what, why now, token cost) and, when nothing installed fits, asks before installing a plugin.
 - `aiset usage [--days N] [--top N] [--json] [--workspace W]` shows where the team's tokens went: cost by agent and model, the most expensive runs (with turns and peak context) and tasks, and what to change (runs past the context budget, Opus on reading and checking, long lead sessions, agents with no pinned model). It reads the same transcripts as the office and changes nothing.
 - Context budget: the nudge hook notes, once at the roster's `contextBudget` (default 150k tokens per turn) and again at twice that, that the agent should write its handoff and finish (the PM: update the board and suggest a fresh session). The office marks desks over the budget with ⚠ ctx.
 - `aiset-init --default-models` gives every member without a model its role's default.
+
+### Changed
+
+- New rosters pin a model per role: engineers `sonnet`, QA and the integration checker `haiku`; the PM keeps its session's model. Re-running `aiset-init` changes no existing member's model; it says which agents have none.
+- The nudge hook now runs for every tool and in the PM's file too. It blocks a whole-file read (Read without offset/limit, or a lone `cat`) of a file over the roster's `readCap` (default 32 KB) and any whole read of Claude Code session transcripts, with a reason that names the cheaper way (`teammap outline`, the brief's index, offset/limit, the handoff file). `"readCap": 0` / `"contextBudget": 0` turn those parts off.
+- Agent templates: the PM always passes a model for unpinned agents (`opus` only with a reason, never for reading), runs agents in the foreground instead of polling, reads handoffs instead of transcripts, keeps board files short and starts each task in a fresh session. Engineers, QA and the integration checker keep handoffs under ~40 lines, don't wait in `sleep`/`until` loops, and wrap up when the context note comes.
+- The `aiset run` draft PR preview and body show the task's estimated API cost, tokens, total runs and the agents that ran (#117).
+
+### Security
+
+- `aiset skills add` rejects skill and connector names, and `--why` text, that could add keys to an agent file's YAML frontmatter (newlines, control characters, quotes, backslashes); syncing skips such entries already in `roster.json`. `add` and `remove` need `--workspace` when no workspace is found instead of using the most recent one.
+
+### Fixed
+
+- `aiset run` normalizes issue titles to safe ASCII board slugs and valid Git branch names (#120).
+
+## [0.3.1] - 2026-11-20
+
+### Changed
+
+- `aiset run` reveals hidden characters in the issue text as `<U+XXXX>` (zero-width, bidi, tag and other control or format characters), counts HTML comments, and gate 1 warns about them (#112, #136).
+
+## [0.3.0] - 2026-11-13
+
+### Fixed
+
+- Starting the office on a busy or unavailable port now prints a concise message with a `--port 0` hint instead of a traceback (#125).
+- Research tools: `teammap failures` detects parametrized pytest IDs containing spaces and hyphens in the short summary (#122).
+- Research tools: `teammap failures` builds the full `module.Class.method` test name from Python 3.9/3.10 unittest output (#123).
+- Architecture view: pyproject dependencies with extras (e.g. `fastapi[standard]`) are recognized and mapped to their framework and kind (#126).
+
+### Added
+
 - Architecture view: Go services. Web frameworks (Gin, Echo, Chi, Fiber, Gorilla Mux, Iris) and databases, Redis, RabbitMQ and Kafka clients are read from the direct requirements in `go.mod`, for any major version (#17).
 - `teammap outline <file>` prints indexed imports, symbol signatures, line ranges, sizes and routes; the long-read nudge points agents to it.
 - `AISET_CLAUDE_HOME` selects an alternate Claude Code data root for transcripts and, without a workspace, the team and agents folders.
@@ -23,10 +52,10 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ### Changed
 
-- New rosters pin a model per role: engineers `sonnet`, QA and the integration checker `haiku`; the PM keeps its session's model. Re-running `aiset-init` changes no existing member's model; it says which agents have none.
-- The nudge hook now runs for every tool and in the PM's file too. It blocks a whole-file read (Read without offset/limit, or a lone `cat`) of a file over the roster's `readCap` (default 32 KB) and any whole read of Claude Code session transcripts, with a reason that names the cheaper way (`teammap outline`, the brief's index, offset/limit, the handoff file). `"readCap": 0` / `"contextBudget": 0` turn those parts off.
-- Agent templates: the PM always passes a model for unpinned agents (`opus` only with a reason, never for reading), runs agents in the foreground instead of polling, reads handoffs instead of transcripts, keeps board files short and starts each task in a fresh session. Engineers, QA and the integration checker keep handoffs under ~40 lines, don't wait in `sleep`/`until` loops, and wrap up when the context note comes.
-- `teammap arch path` and `teammap arch impact` print usage and exit with status 2 when required arguments are missing.
+- Agent templates: the PM triages QA and integration-check findings against the task's scope (in scope, another owner, later, changes the scope), logs one line per finding, keeps `## Out of scope` and `## Follow-ups` in `brief.md`, asks you when work crosses the split, and stops after two verify rounds; engineers mark deviations that cross scope (#110).
+- User guide: the `aiset run` section states the Claude Code version `onFailure: "block"` was checked with (2.1.312) and lists the known limits of the tripwire (#121).
+- `aiset run` accepts `#123`, `owner/name#123` and github.com issue URLs with optional HTTPS scheme, `www.`, trailing slash, query parameters and fragments; explicit repositories override the default (#119).
+- `teammap arch path` and `teammap arch impact` print usage and exit with status 2 when required arguments are missing (#124).
 - The `aiset` command is now `aiset.cli:main`: `aiset run …` goes to the new command and everything else starts the office as before. Reinstall (`pip install -e .` or `pipx reinstall aiset-cli`) to pick up the new entry point.
 - Agent templates: the PM writes acceptance criteria as `AC-1`, `AC-2`, … (#58); engineers and QA report one `AC-n:` line per criterion and label claims `[V]` verified, `[S]` assumed, `[?]` open (#61). The PM has a short section on working an issue for `aiset run`.
 - The tester and engineer templates use `teammap run`, and the nudge hook recommends it when a known test runner is piped into `tail` or `head`.
@@ -82,6 +111,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 - Research evaluation scripts in `eval/`.
 - CI on Linux, Windows and macOS for Python 3.9 to 3.13, lint, package build checks and CodeQL.
 
-[Unreleased]: https://github.com/JamshidS/aiset/compare/v0.2.0...HEAD
+[Unreleased]: https://github.com/JamshidS/aiset/compare/v0.3.0...HEAD
+[0.3.0]: https://github.com/JamshidS/aiset/compare/v0.2.0...v0.3.0
 [0.2.0]: https://github.com/JamshidS/aiset/compare/v0.1.0...v0.2.0
 [0.1.0]: https://github.com/JamshidS/aiset/releases/tag/v0.1.0
