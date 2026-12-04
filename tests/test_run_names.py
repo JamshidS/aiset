@@ -13,6 +13,17 @@ from aiset.run.names import board_slug, branch_name  # noqa: E402
 
 
 class NamesTest(unittest.TestCase):
+    TITLES = (
+        "Crash when the roster is empty!",
+        "İstanbul'da hata",
+        "Ünïcode tïtle",
+        "漢字のタイトル",
+        "../../etc",
+        "x.lock",
+        "😀😀",
+        "word " * 60,
+    )
+
     def test_example(self):
         self.assertEqual(board_slug(123, "Crash when the roster is empty!"), "issue-123-crash-when-the-roster-is-empty")
         self.assertEqual(branch_name(123, "Crash when the roster is empty!"), "aiset/issue-123-crash-when-the-roster-is-empty")
@@ -22,22 +33,24 @@ class NamesTest(unittest.TestCase):
         self.assertEqual(branch_name(123, "İstanbul'da hata"), "aiset/issue-123-istanbul-da-hata")
         self.assertEqual(board_slug(7, "漢字のタイトル"), "issue-7")
 
+    def test_non_decomposing_letters_are_folded(self):
+        self.assertEqual(board_slug(3, "kırmızı"), "issue-3-kirmizi")
+        self.assertEqual(board_slug(3, "Straße"), "issue-3-strasse")
+        self.assertEqual(board_slug(3, "Ørsted Æble Đaka"), "issue-3-orsted-aeble-daka")
+
+    def test_long_title_stays_within_max_len(self):
+        for title in self.TITLES:
+            with self.subTest(title=title):
+                slug = board_slug(9, title)
+                self.assertLessEqual(len(slug), 40)
+                self.assertTrue(slug.startswith("issue-9"))
+
     def test_no_title_left(self):
         self.assertEqual(board_slug(5, "!!!"), "issue-5")
         self.assertEqual(board_slug(5, ""), "issue-5")
 
     def test_board_id_matches_task_id(self):
-        titles = (
-            "Crash when the roster is empty!",
-            "İstanbul'da hata",
-            "Ünïcode tïtle",
-            "漢字のタイトル",
-            "../../etc",
-            "x.lock",
-            "😀😀",
-            "word " * 60,
-        )
-        for title in titles:
+        for title in self.TITLES:
             with self.subTest(title=title):
                 bid = "2026-10-29-" + board_slug(9, title)
                 self.assertIsNotNone(re.fullmatch(core.TASK_ID, bid))
@@ -45,17 +58,7 @@ class NamesTest(unittest.TestCase):
 
     @unittest.skipUnless(shutil.which("git"), "git is not installed")
     def test_branch_names_are_valid_git_refs(self):
-        titles = (
-            "Crash when the roster is empty!",
-            "İstanbul'da hata",
-            "Ünïcode tïtle",
-            "漢字のタイトル",
-            "../../etc",
-            "x.lock",
-            "😀😀",
-            "word " * 60,
-        )
-        for title in titles:
+        for title in self.TITLES:
             branch = branch_name(9, title)
             with self.subTest(title=title, branch=branch):
                 result = subprocess.run(
