@@ -5,13 +5,20 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+## [0.3.2] - 2026-12-04
+
+### Added
+
+- Several offices can run at once, one per workspace: the first `aiset` takes port 8765, the next the first free port after it, and `aiset --list` shows every running office with its team, workspace and URL. Starting `aiset` for a workspace that already has an office opens it instead of a second copy; an explicit `--port` is used as given (#134).
+- `<team>-pm` launchers put the team name in the terminal tab title and set `CLAUDE_CODE_DISABLE_TERMINAL_TITLE=1`; re-run `aiset-init <folder> --team <team>` to refresh a launcher made by an older aiset (#134).
+
 ### Changed
 
 - The `aiset run` draft PR preview and body show the task's estimated API cost, tokens, total runs and the agents that ran (#117).
 
 ### Fixed
 
-- `aiset run` normalizes issue titles to safe ASCII board slugs and valid Git branch names (#120).
+- `aiset run` normalizes issue titles to safe ASCII board slugs and valid Git branch names, folding letters that do not decompose (`ı`, `ß`, `ø`, `æ`, `đ`) (#120).
 
 ## [0.3.1] - 2026-11-20
 
