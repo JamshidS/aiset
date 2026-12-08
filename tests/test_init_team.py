@@ -125,5 +125,44 @@ class PMCommandTest(unittest.TestCase):
         self.assertEqual(roster["pmCommand"], "demo-pm")
 
 
+class ReportFormatTest(unittest.TestCase):
+    """#91: agent reports are compact, and STATUS stays the last instruction of the report section."""
+
+    setUp = PMCommandTest.setUp
+    tearDown = PMCommandTest.tearDown
+    run_init = PMCommandTest.run_init
+
+    def agent_files(self):
+        self.run_init()
+        agents = os.path.join(self.workspace, ".claude", "agents")
+        out = {}
+        for name in os.listdir(agents):
+            with open(os.path.join(agents, name), encoding="utf-8") as f:
+                out[name[:-3]] = f.read()
+        return out
+
+    def test_reporting_agents_get_the_compact_block_and_status_stays_last(self):
+        files = self.agent_files()
+        reporters = {k: v for k, v in files.items() if k != "pm"}
+        self.assertIn("tester", reporters)
+        self.assertIn("integration-checker", reporters)
+        self.assertGreaterEqual(len(reporters), 3)  # plus at least one engineer
+        for name, text in reporters.items():
+            with self.subTest(agent=name):
+                section = text.split("## Report\n", 1)[1].split("\n## ", 1)[0]
+                self.assertIn("How to write it:", section)
+                self.assertIn("Lead with the result", section)
+                self.assertIn("never the payload", section)
+                self.assertLess(section.index("How to write it:"), section.rindex("STATUS:"))
+                tail = section[section.rindex("STATUS:"):]
+                self.assertNotIn("How to write it", tail)
+
+    def test_pm_expects_the_format_and_keeps_the_status_rule(self):
+        pm = self.agent_files()["pm"]
+        reports = pm.split("## Reports\n", 1)[1].split("\n## ", 1)[0]
+        self.assertIn("Expect that format.", reports)
+        self.assertIn("STATUS: <value>", reports)
+
+
 if __name__ == "__main__":
     unittest.main()

@@ -48,6 +48,8 @@ When `aiset run` starts you, the board is already open: `issue.md` is the GitHub
 
 Every agent ends its report with one line `STATUS: <value>`: `done`, `needs-clarification`, `blocked` (engineers); `pass`, `fail` (QA); `ok`, `issues-found` (integration checker). On `needs-clarification` or `blocked`, answer from what you know or ask the user, then send the agent back.
 
+Agents write compact reports: the result first, one fact per line, a command and its result line instead of the output, full sentences for risks and decisions. Expect that format.
+
 ## Knowledge briefs
 
 Each engineer has a brief in `{{KNOWLEDGE}}/<id>.md`, with a table of contents next to it (`<id>.index.md`, kept fresh by the office). Read the index first and only the sections you need.
