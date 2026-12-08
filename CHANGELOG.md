@@ -9,6 +9,10 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 - `aiset run` reads numbered acceptance criteria from an issue with the full `extract_ac`: `AC-<n>:` lines, an "Acceptance criteria" section, or `- [ ]` task lists, in that order; code fences and HTML comments are skipped (#114).
 
+### Changed
+
+- Engineer, tester and integration-checker reports follow a compact "How to write it" format (result first, one fact per line, a command and its result line instead of the output, payload kept exact, full sentences for risks and decisions), and the PM expects it; re-run `aiset-init` to refresh a team's agent files (#91).
+
 ## [0.3.2] - 2026-12-04
 
 ### Added
