@@ -11,8 +11,8 @@ Gate 1: you confirm (or edit) the acceptance criteria before any agent starts; r
 and a hash snapshot of push-related git config and hooks. Gate 2: after the session, it checks run.json against
 the repo, shows the push URL (it must be the issue's repo), the session's own commits (refused if they touch
 .claude/ or carry an AI trailer, else asked about), the files and diffstat since the start, config/hook changes
-(warned and asked about) and pr.md; only on `y` does aiset run commit, push and open a DRAFT pull request, with
-git hooks off.
+(warned and asked about), the acceptance criteria with no pass verdict in the handoffs (asked about) and
+pr.md; only on `y` does aiset run commit, push and open a DRAFT pull request, with git hooks off.
 Agents in the session can't push or write to GitHub (deny rules and gate.py); the issue reaches them only as
 the fenced, untrusted issue.md on the board. git, gh, claude and the editor are found on PATH outside the repo,
 the workspace and the current folder (resolve_program).
@@ -463,6 +463,14 @@ def gate2(ws, bdir, state, target=None):
         board.log(bdir, "gate 2 stopped: earlier unpushed commits were not accepted")
         print(f"Nothing committed or pushed. Check them with git log, then: aiset run {num} --publish")
         return 0
+    still_open, total = publish.open_criteria(bdir)
+    if still_open:
+        print(f"\n!! {len(still_open)} of {total} acceptance criteria have no pass verdict in the handoffs:")
+        print("\n".join(f"!!   {ac}: {_show(why)}" for ac, why in still_open))
+        if ask("Publish with open criteria? [y/N] ", "yn") != "y":
+            board.log(bdir, "gate 2 stopped: open acceptance criteria " + ", ".join(ac for ac, _ in still_open))
+            print(f"Nothing committed or pushed. Close them on the branch, then: aiset run {num} --publish")
+            return 0
     while True:  # gate 2
         a = ask(f"Commit, push {branch} and open a DRAFT PR into {state['base']} on {repo}? [y/N/v(iew)/d(iff)] ",
                 "ynvd")

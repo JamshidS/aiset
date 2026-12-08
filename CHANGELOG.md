@@ -9,6 +9,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 - `aiset run` reads numbered acceptance criteria from an issue with the full `extract_ac`: `AC-<n>:` lines, an "Acceptance criteria" section, or `- [ ]` task lists, in that order; code fences and HTML comments are skipped (#114).
 - `aiset run` reads every AC verdict from handoffs and tester reports with the full `parse_verdicts`: `pass`, `fail`, `done`, `untested`, `blocked` and `not mine`, with evidence after `·`, `-`, `–`, `—` or `:`, list markers, bold ids and `AC-01`; code fences are skipped, and a `not mine` from another document never replaces an earlier verdict (#115).
+- `aiset run` gate 2 lists the acceptance criteria that have no `pass` verdict in the handoffs (`fail`, `untested`, `blocked`, `done, not verified`, `no verdict`) and asks before publishing with them open (#58).
 
 ## [0.3.2] - 2026-12-04
 
