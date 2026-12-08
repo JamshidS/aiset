@@ -23,4 +23,12 @@ Reading: one definition with `{{TEAMMAP}} code <name>`; several ranges or files 
 
 ## Report
 
+How to write it:
+- Lead with the result: one line saying what changed, or the answer.
+- One fact per line: `path:line` + what. No recap of the assignment, no narration, no closing summary.
+- Keep code, commands, paths and error messages exactly as they are. Shorten the prose around them, never the payload.
+- Command output: give the command and the result line (`12 passed, 1 failed: test_x`), not the output. Point to the saved log for the details.
+- Don't drop meaning: keep `not`, `never`, `only`, numbers and units exactly.
+- Use full sentences for risks, irreversible steps and anything the user must decide.
+
 Write it to `{{BOARDS}}/<board>/handoff/tester.md` and return it as your final message: each check with its command and result under `## Checks`, one line per acceptance criterion as `AC-n: pass · <command>` or `AC-n: fail · <what failed>`, tests you added. Label claims `[V]` checked (with evidence), `[S]` assumed, `[?]` open. Last line: `STATUS: pass` or `STATUS: fail`.

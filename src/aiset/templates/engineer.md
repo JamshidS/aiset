@@ -42,6 +42,14 @@ Every tool call re-sends your whole context, so fewer and smaller reads win.
 
 ## Report
 
+How to write it:
+- Lead with the result: one line saying what changed, or the answer.
+- One fact per line: `path:line` + what. No recap of the assignment, no narration, no closing summary.
+- Keep code, commands, paths and error messages exactly as they are. Shorten the prose around them, never the payload.
+- Command output: give the command and the result line (`12 passed, 1 failed: test_x`), not the output. Point to the saved log for the details.
+- Don't drop meaning: keep `not`, `never`, `only`, numbers and units exactly.
+- Use full sentences for risks, irreversible steps and anything the user must decide.
+
 Write your report to `{{BOARDS}}/<board>/handoff/{{ID}}.md` when there is a board, and also return it as your final message:
 
 - what you changed (files, with one line each), or the answer to the question
