@@ -7,6 +7,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ### Added
 
+- `aiset run` reads numbered acceptance criteria from an issue with the full `extract_ac`: `AC-<n>:` lines, an "Acceptance criteria" section, or `- [ ]` task lists, in that order; code fences and HTML comments are skipped (#114).
 - `aiset skills`: per-agent skills and connectors (MCP servers), managed by the PM as the project grows. `aiset skills` shows the assignments with why and their token cost; `inventory` lists the installed skills (with token sizes) and MCP servers; `search <words>` finds marketplace plugins; `add <agent> --skill/--mcp … --why …` and `remove` write roster.json and the agent file (`Skill` and `mcp__<server>` in its `tools:` line, plus a section naming what it may use and why). Assignments are per project; the skill library is the machine's. Changes apply from the next session, since Claude Code reads agent files when a session starts. The PM template has a "Skills and connectors" section: at session start it reviews the table, proposes changes in a table (what, why now, token cost) and, when nothing installed fits, asks before installing a plugin.
 - `aiset usage [--days N] [--top N] [--json] [--workspace W]` shows where the team's tokens went: cost by agent and model, the most expensive runs (with turns and peak context) and tasks, and what to change (runs past the context budget, Opus on reading and checking, long lead sessions, agents with no pinned model). It reads the same transcripts as the office and changes nothing.
 - Context budget: the nudge hook notes, once at the roster's `contextBudget` (default 150k tokens per turn) and again at twice that, that the agent should write its handoff and finish (the PM: update the board and suggest a fresh session). The office marks desks over the budget with ⚠ ctx.
@@ -17,15 +18,25 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 - New rosters pin a model per role: engineers `sonnet`, QA and the integration checker `haiku`; the PM keeps its session's model. Re-running `aiset-init` changes no existing member's model; it says which agents have none.
 - The nudge hook now runs for every tool and in the PM's file too. It blocks a whole-file read (Read without offset/limit, or a lone `cat`) of a file over the roster's `readCap` (default 32 KB) and any whole read of Claude Code session transcripts, with a reason that names the cheaper way (`teammap outline`, the brief's index, offset/limit, the handoff file). `"readCap": 0` / `"contextBudget": 0` turn those parts off.
 - Agent templates: the PM always passes a model for unpinned agents (`opus` only with a reason, never for reading), runs agents in the foreground instead of polling, reads handoffs instead of transcripts, keeps board files short and starts each task in a fresh session. Engineers, QA and the integration checker keep handoffs under ~40 lines, don't wait in `sleep`/`until` loops, and wrap up when the context note comes.
-- The `aiset run` draft PR preview and body show the task's estimated API cost, tokens, total runs and the agents that ran (#117).
 
 ### Security
 
 - `aiset skills add` rejects skill and connector names, and `--why` text, that could add keys to an agent file's YAML frontmatter (newlines, control characters, quotes, backslashes); syncing skips such entries already in `roster.json`. `add` and `remove` need `--workspace` when no workspace is found instead of using the most recent one.
 
+## [0.3.2] - 2026-12-04
+
+### Added
+
+- Several offices can run at once, one per workspace: the first `aiset` takes port 8765, the next the first free port after it, and `aiset --list` shows every running office with its team, workspace and URL. Starting `aiset` for a workspace that already has an office opens it instead of a second copy; an explicit `--port` is used as given (#134).
+- `<team>-pm` launchers put the team name in the terminal tab title and set `CLAUDE_CODE_DISABLE_TERMINAL_TITLE=1`; re-run `aiset-init <folder> --team <team>` to refresh a launcher made by an older aiset (#134).
+
+### Changed
+
+- The `aiset run` draft PR preview and body show the task's estimated API cost, tokens, total runs and the agents that ran (#117).
+
 ### Fixed
 
-- `aiset run` normalizes issue titles to safe ASCII board slugs and valid Git branch names (#120).
+- `aiset run` normalizes issue titles to safe ASCII board slugs and valid Git branch names, folding letters that do not decompose (`ı`, `ß`, `ø`, `æ`, `đ`) (#120).
 
 ## [0.3.1] - 2026-11-20
 

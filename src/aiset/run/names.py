@@ -5,8 +5,15 @@ import re
 import unicodedata
 
 
+# Letters NFKD does not decompose; without this they would be dropped, not folded.
+_FOLD = str.maketrans({
+    "ı": "i", "ß": "ss", "ø": "o", "æ": "ae", "đ": "d",
+    "Ø": "O", "Æ": "AE", "Đ": "D",
+})
+
+
 def _slug_words(title: str) -> str:
-    normalized = unicodedata.normalize("NFKD", title or "")
+    normalized = unicodedata.normalize("NFKD", (title or "").translate(_FOLD))
     ascii_title = normalized.encode("ascii", "ignore").decode("ascii")
     return re.sub(r"[^a-z0-9]+", "-", ascii_title.lower()).strip("-")
 
