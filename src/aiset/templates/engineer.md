@@ -31,7 +31,10 @@ Every tool call re-sends your whole context, so fewer and smaller reads win.
 - One definition: `{{TEAMMAP}} code <name>`, not a grep for `def X` followed by a read of the range.
 - Several ranges or files you need together (the board's brief, contract and handoffs; three functions): one Bash call (`sed -n '120,180p' a.py; sed -n '40,90p' b.py`), not one Read each.
 - The part of a file you're about to edit: `Read` with offset/limit, so you have the exact text and line numbers for the Edit.
-- Never a whole long file. Keep command output short (`| tail -n 40`, `grep -n -m 20`, quiet test flags).
+- Never a whole long file (aiset blocks whole reads of big files: use `{{TEAMMAP}} outline <file>`, then offset/limit). Keep command output short (`| tail -n 40`, `grep -n -m 20`, quiet test flags).
+- Board files and briefs: read the index or the part you need, not the whole file each time. Never open Claude Code's session files (`~/.claude/projects/**.jsonl`).
+- Don't wait in loops (`sleep`, `until`, re-running `tail` on a log): every check is a full turn. Run the command in the foreground, or report that it's still running.
+- If an aiset note says your context is large, stop exploring: write your handoff with what's done and what's left, and finish. The PM can send a fresh agent for the rest.
 
 ## While you work
 
@@ -42,7 +45,7 @@ Every tool call re-sends your whole context, so fewer and smaller reads win.
 
 ## Report
 
-Write your report to `{{BOARDS}}/<board>/handoff/{{ID}}.md` when there is a board, and also return it as your final message:
+Write your report to `{{BOARDS}}/<board>/handoff/{{ID}}.md` when there is a board, and also return it as your final message. Keep it under ~40 lines; point to code with `path:line` instead of pasting it:
 
 - what you changed (files, with one line each), or the answer to the question
 - one line per acceptance criterion of the board: `AC-n: done · <file:line>` or `AC-n: not mine`
