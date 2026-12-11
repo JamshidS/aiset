@@ -30,6 +30,7 @@ import sys
 if __name__ == "__main__" and not __package__:  # run as a file: python src/aiset/kit.py
     sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.realpath(__file__))))
     __package__ = "aiset"
+from .kitnames import KIT_NAME, MCP_NAME, MCP_TOOL, CONTROL, UNSAFE, mcp_prefix, safe_name, safe_why  # noqa: E402,F401
 
 LISTING_TOKENS = 85  # per installed skill: its name and description in the Skill tool's list, every turn
 FRONT = re.compile(r"^---\r?\n(.*?)\r?\n---", re.S)
@@ -132,39 +133,6 @@ def search(words, limit=10):
 
 
 # -- assignments ----------------------------------------------------------------------------------------------
-
-# Skill and connector names go into the agent file's YAML frontmatter (`tools:`) and, with their why, into its body.
-# The CLI's input may come from the PM, which reads repo docs, so it is untrusted: a newline there could add a
-# frontmatter key such as `hooks:`, which Claude Code runs. Same rules as team.KIT_NAME / team.CONTROL (on the
-# feat/pm-led-team-setup branch); MCP server names may also hold spaces, as `claude mcp list` shows
-# "claude.ai Claude Docs". Use with fullmatch: with match, `$` would accept a trailing newline.
-KIT_NAME = re.compile(r"^[A-Za-z0-9_][A-Za-z0-9_.:@/-]{0,99}$")
-MCP_NAME = re.compile(r"^[A-Za-z0-9_][A-Za-z0-9_.:@/ -]{0,99}$")
-MCP_TOOL = re.compile(r"^mcp__[A-Za-z0-9_-]{1,95}$")
-CONTROL = re.compile(r"[\x00-\x1f\x7f]")
-UNSAFE = re.compile(r'["\\\x00-\x1f\x7f]')  # breaks a YAML line or a double-quoted value (quote, escape, newline)
-
-
-def safe_name(name, mcp=False):
-    """True when a skill (or, with mcp, a connector) name can go into an agent file as it is."""
-    if not isinstance(name, str):
-        return False
-    if mcp:
-        return bool(MCP_TOOL.fullmatch(name) if name.startswith("mcp__") else MCP_NAME.fullmatch(name))
-    return bool(KIT_NAME.fullmatch(name))
-
-
-def safe_why(why):
-    return isinstance(why, str) and not UNSAFE.search(why)
-
-
-def mcp_prefix(server):
-    """The `tools:` entry that allows every tool of an MCP server: mcp__<name with other characters as _>.
-    An mcp__ name is kept as given (one tool, or a server's prefix), with the same characters replaced."""
-    if server.startswith("mcp__"):
-        server = server[len("mcp__"):]
-    return "mcp__" + re.sub(r"[^A-Za-z0-9_-]", "_", server)
-
 
 def member(roster, who):
     for m in roster.get("members", []):

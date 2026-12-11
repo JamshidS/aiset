@@ -19,6 +19,7 @@ if __name__ == "__main__" and not __package__:  # run as a file: python src/aise
     __package__ = "aiset"
 from .workspace import AGENTS, load_roster  # noqa: E402
 from .atomic import write_text_atomic  # noqa: E402
+from .kitnames import mcp_prefix, safe_name, safe_why  # noqa: E402
 
 PINNED_START, PINNED_END = "<!-- pinned models: written by aiset settings -->", "<!-- /pinned models -->"
 
@@ -55,7 +56,6 @@ def set_kit(text, member):
     `mcp__<server>` in the frontmatter `tools:` line, and a section that names them. Without any, both go.
 
     An agent file without a `tools:` line already has every tool; only the section changes then."""
-    from .kit import mcp_prefix, safe_name, safe_why
     skills = member.get("skills") if isinstance(member.get("skills"), dict) else {}
     mcp = member.get("mcp") if isinstance(member.get("mcp"), dict) else {}
     # roster.json may have been edited by hand or by an older aiset: what `aiset skills add` would refuse is skipped
