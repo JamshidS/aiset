@@ -11,7 +11,6 @@ import re
 KIT_NAME = re.compile(r"^[A-Za-z0-9_][A-Za-z0-9_.:@/-]{0,99}$")
 MCP_NAME = re.compile(r"^[A-Za-z0-9_][A-Za-z0-9_.:@/ -]{0,99}$")
 MCP_TOOL = re.compile(r"^mcp__[A-Za-z0-9_-]{1,95}$")
-CONTROL = re.compile(r"[\x00-\x1f\x7f]")
 UNSAFE = re.compile(r'["\\\x00-\x1f\x7f]')  # breaks a YAML line or a double-quoted value (quote, escape, newline)
 
 

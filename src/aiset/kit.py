@@ -30,7 +30,7 @@ import sys
 if __name__ == "__main__" and not __package__:  # run as a file: python src/aiset/kit.py
     sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.realpath(__file__))))
     __package__ = "aiset"
-from .kitnames import KIT_NAME, MCP_NAME, MCP_TOOL, CONTROL, UNSAFE, mcp_prefix, safe_name, safe_why  # noqa: E402,F401
+from .kitnames import safe_name, safe_why  # noqa: E402
 
 LISTING_TOKENS = 85  # per installed skill: its name and description in the Skill tool's list, every turn
 FRONT = re.compile(r"^---\r?\n(.*?)\r?\n---", re.S)
@@ -149,17 +149,19 @@ def change(roster, who, skills=(), mcp=(), why="", remove=False, everything=Fals
         raise KitError("say why with --why: it goes into the agent's file and the PM's table")
     if not remove and not safe_why(why.strip()):
         raise KitError("--why must be one line without quotes (\") or backslashes")
-    skills, mcp = [n.strip() for n in skills], [n.strip() for n in mcp]
+    if not remove:  # remove takes any name, so a bad one already in roster.json can go
+        skills, mcp = [n.strip() for n in skills], [n.strip() for n in mcp]
     for flag, names, is_mcp in (("--skill", skills, False), ("--mcp", mcp, True)):
         for n in names:
-            if not safe_name(n, mcp=is_mcp):
+            if not remove and not safe_name(n, mcp=is_mcp):
                 raise KitError(f"{flag} {n!r} is not a valid name: letters, digits and _ . : @ / - "
                                f"({'spaces too; ' if is_mcp else ''}plugin skills as <plugin>:<skill>), one line, "
                                "at most 100 characters")
     for key, names in (("skills", skills), ("mcp", mcp)):
         current = m.get(key) if isinstance(m.get(key), dict) else {}
         if remove:
-            current = {} if everything else {k: v for k, v in current.items() if k not in names}
+            stripped = [n.strip() for n in names]
+            current = {} if everything else {k: v for k, v in current.items() if k not in names and k.strip() not in stripped}
         else:
             for n in names:
                 current[n] = why.strip()

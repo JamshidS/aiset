@@ -1,5 +1,7 @@
 """aiset skills: per-agent skills and connectors in roster.json, written into the agent files."""
 
+import contextlib
+import io
 import json
 import os
 import subprocess
@@ -12,7 +14,8 @@ SRC = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "src")
 sys.path.insert(0, SRC)
 
 from aiset import init_team, kit  # noqa: E402
-from aiset.sync_names import KIT_START, set_kit  # noqa: E402
+from aiset.kitnames import mcp_prefix  # noqa: E402
+from aiset.sync_names import KIT_START, set_kit, set_model  # noqa: E402
 
 AGENT = """---
 name: api
@@ -29,9 +32,9 @@ You are **Deniz, the Backend Engineer**.
 
 class KitTest(unittest.TestCase):
     def test_mcp_prefix(self):
-        self.assertEqual(kit.mcp_prefix("claude.ai Claude Docs"), "mcp__claude_ai_Claude_Docs")  # as Claude Code names it
-        self.assertEqual(kit.mcp_prefix("plugin:engineering:github"), "mcp__plugin_engineering_github")
-        self.assertEqual(kit.mcp_prefix("mcp__github__get_issue"), "mcp__github__get_issue")  # one tool, as given
+        self.assertEqual(mcp_prefix("claude.ai Claude Docs"), "mcp__claude_ai_Claude_Docs")  # as Claude Code names it
+        self.assertEqual(mcp_prefix("plugin:engineering:github"), "mcp__plugin_engineering_github")
+        self.assertEqual(mcp_prefix("mcp__github__get_issue"), "mcp__github__get_issue")  # one tool, as given
 
     def test_set_kit_adds_and_removes(self):
         member = {"id": "api", "skills": {"engineering:code-review": "review the diff"}, "mcp": {"github": "read PRs"}}
@@ -98,8 +101,65 @@ class KitTest(unittest.TestCase):
         # nothing safe left: no Skill tool, no section
         self.assertEqual(set_kit(AGENT, {"id": "api", "mcp": {"mcp__x\nhooks: 1": "w"}}), AGENT)
 
+    def test_set_kit_keeps_entries_added_by_hand(self):
+        hand = AGENT.replace("Edit, Write\n", "Edit, Write, Skill, mcp__github\n")
+        self.assertEqual(set_kit(hand, {"id": "api"}), hand)  # nothing in the roster: the file stays as it is
+        text = set_kit(hand, {"id": "api", "mcp": {"slack": "ask"}})
+        self.assertIn("Write, Skill, mcp__github, mcp__slack\n", text)
+        self.assertEqual(set_kit(text, {"id": "api"}), hand)  # only aiset's own entry goes
+        # an assignment the file already has isn't written twice
+        text = set_kit(hand, {"id": "api", "skills": {"simplify": "x"}, "mcp": {"github": "y"}})
+        self.assertIn("Write, Skill, mcp__github\n", text)
+
+    def test_set_kit_replaces_its_own_entries(self):
+        text = set_kit(AGENT, {"id": "api", "skills": {"simplify": "x"}, "mcp": {"github": "y"}})
+        text = set_kit(text, {"id": "api", "mcp": {"claude.ai Claude Docs": "z"}})
+        self.assertIn("Edit, Write, mcp__claude_ai_Claude_Docs\n", text)
+        self.assertEqual(set_kit(text, {"id": "api"}), AGENT)
+
+    def test_set_kit_yaml_lists(self):
+        inline = "tools: Read, Grep, Glob, Bash, Edit, Write\n"
+        member = {"id": "api", "skills": {"simplify": "x"}, "mcp": {"ok": "w"}}
+        for before, after in (
+                ("tools:\n  - Read\n  - mcp__github\n", "tools:\n  - Read\n  - mcp__github\n  - Skill\n  - mcp__ok\n"),
+                ("tools:\n- Read\n- \"Bash\"  # shell\n", "tools:\n- Read\n- \"Bash\"  # shell\n- Skill\n- mcp__ok\n"),
+                ("tools: [Read, \"Bash\"]\n", "tools: [Read, \"Bash\", Skill, mcp__ok]\n"),
+                ("tools: Read, Bash  # basics\n", "tools: Read, Bash, Skill, mcp__ok  # basics\n")):
+            with self.subTest(before=before):
+                agent = AGENT.replace(inline, before)
+                text = set_kit(agent, member)
+                self.assertIn(after + "model: sonnet\n", text)
+                self.assertEqual(set_kit(text, member), text)  # stable
+                self.assertEqual(set_kit(text, {"id": "api"}), agent)
+
+    def test_set_kit_leaves_a_tools_form_it_cannot_edit(self):
+        inline = "tools: Read, Grep, Glob, Bash, Edit, Write\n"
+        for form in ("tools: Read,\n  Bash\n", "tools: >-\n  Read, Bash\n", "tools: [Read,\n  Bash]\n", 'tools: "Read, Bash"\n'):
+            with self.subTest(form=form):
+                agent = AGENT.replace(inline, form)
+                err = io.StringIO()
+                with contextlib.redirect_stderr(err):
+                    self.assertEqual(set_kit(agent, {"id": "api", "mcp": {"ok": "w"}}), agent)
+                self.assertIn("api", err.getvalue())
+                err = io.StringIO()
+                with contextlib.redirect_stderr(err):
+                    self.assertEqual(set_kit(agent, {"id": "api"}), agent)
+                self.assertEqual(err.getvalue(), "")  # nothing to change, nothing to say
+
+    def test_set_model_keeps_a_tools_list_together(self):
+        agent = AGENT.replace("tools: Read, Grep, Glob, Bash, Edit, Write\n", "tools:\n  - Read\n  - Bash\n")
+        self.assertIn("tools:\n  - Read\n  - Bash\nmodel: haiku\n---\n", set_model(agent, "haiku"))
+        noted = AGENT.replace("model: sonnet\n", "model: sonnet\n# about color\ncolor: red\n")
+        self.assertEqual(set_model(noted, "sonnet"), noted)  # a comment for the next key isn't part of tools
+
+    def test_remove_accepts_an_invalid_name(self):
+        bad = "mcp__x\nhooks: []"
+        roster = {"members": [{"id": "api", "name": "D", "skills": {"a,b": "w", "ok": "w"}, "mcp": {bad: "w", " c ": "w"}}]}
+        kit.change(roster, "api", ["a,b"], [bad, " c "], remove=True)
+        self.assertEqual(roster["members"][0], {"id": "api", "name": "D", "skills": {"ok": "w"}})
+
     def test_mcp_prefix_never_passes_unsafe_characters(self):
-        self.assertEqual(kit.mcp_prefix("mcp__x\nhooks:\n  Stop: []"), "mcp__x_hooks____Stop____")
+        self.assertEqual(mcp_prefix("mcp__x\nhooks:\n  Stop: []"), "mcp__x_hooks____Stop____")
 
     def test_table_cost(self):
         roster = {"members": [{"id": "pm", "name": "P"}, {"id": "tester", "name": "D", "skills": {"simplify": "x"}}]}
@@ -219,6 +279,22 @@ class KitCliTest(unittest.TestCase):
         p = self.run_kit("add", "tester", "--skill", "simplify", "--why", "x")
         self.assertEqual(p.returncode, 0, p.stderr)
         self.assertNotIn("Stop", self.agent("api"))
+
+    def test_sync_keeps_a_hand_added_connector(self):
+        """What the office does on start: an agent file with mcp__github that roster.json doesn't know keeps it."""
+        path = os.path.join(self.ws, ".claude", "agents", "api.md")
+        before = self.agent("api").replace("Edit, Write\n", "Edit, Write, mcp__github\n")
+        self.assertIn("mcp__github", before)
+        with open(os.path.join(self.ws, ".claude", "team", "roster.json"), encoding="utf-8") as f:
+            roster = json.load(f)
+        from aiset import sync_names
+        generated = [line for line in before.splitlines() if line.startswith("<!-- generated by")][0]
+        for text in (before, before.replace(generated + "\n", "")):  # generated, and owned by the user
+            with open(path, "w", encoding="utf-8", newline="\n") as f:
+                f.write(text)
+            with patch.object(sync_names, "AGENTS", os.path.join(self.ws, ".claude", "agents")):
+                sync_names.sync(roster)
+            self.assertEqual(self.agent("api"), text)
 
     def test_add_remove_need_a_workspace(self):
         outside = os.path.join(self.tmp.name, "elsewhere")
