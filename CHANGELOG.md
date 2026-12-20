@@ -9,6 +9,14 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 - `aiset run` reads numbered acceptance criteria from an issue with the full `extract_ac`: `AC-<n>:` lines, an "Acceptance criteria" section, or `- [ ]` task lists, in that order; code fences and HTML comments are skipped (#114).
 
+### Changed
+
+- The office and the Brain share one parsed copy of each transcript, skip other workspaces' project folders before checking their files' times and subagents, and drop transcripts that are older than both time windows (#33).
+
+### Fixed
+
+- A transcript file rewritten shorter is read again from the start; before, the office stopped reading it and kept showing its old activity and tokens (#33).
+
 ## [0.3.2] - 2026-12-04
 
 ### Added
