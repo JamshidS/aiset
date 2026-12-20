@@ -54,6 +54,8 @@ TEXT = {
 }
 # a JavaScript regex too: control characters, line separators, and what UTF-8 or YAML has no room for
 CONTROL = r"[\x00-\x1f\x7f-\x9f\u2028\u2029\ud800-\udfff\ufffe\uffff]"
+# what JavaScript's trim() removes, so the page and the API store the same; str.strip() takes other characters
+SPACE = "\t\n\v\f\r \u00a0\u1680\u2000\u2001\u2002\u2003\u2004\u2005\u2006\u2007\u2008\u2009\u200a\u2028\u2029\u202f\u205f\u3000\ufeff"
 
 
 def _merge(base, over):
@@ -110,7 +112,7 @@ def _text(v, field, who=""):
     what = who + rule["label"]
     if not isinstance(v, str):
         raise ValueError(f"{what} must be text")
-    v = v.strip()
+    v = v.strip(SPACE)
     if not v:
         raise ValueError(f"{what} can't be empty")
     visible = [c for c in dict.fromkeys(v) if c in rule["forbidden"]]

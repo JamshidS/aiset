@@ -153,7 +153,7 @@ class RosterEditTest(unittest.TestCase):
                         self.assertTrue(message.startswith(f"{LABELS[field]} can't contain "), message)
                         self.assertIn(f"U+{ord(c):04X}" if ord(c) in CONTROL else c, message.split("can't contain ")[1])
                     else:
-                        self.assertEqual(stored(settings.apply_roster(ROSTER, edit(field, value)), field), value.strip())
+                        self.assertEqual(stored(settings.apply_roster(ROSTER, edit(field, value)), field), value.strip().strip("\ufeff"))
             for value in PHRASES:
                 with self.subTest(field=field, value=value):
                     if set(value) & set(REFUSED[field]):
@@ -177,7 +177,7 @@ class RosterEditTest(unittest.TestCase):
                 message = self.refusal(edit(field, longest + "x"))
                 self.assertTrue(message.startswith(LABELS[field]), message)
                 self.assertIn(str(limit), message)
-                for empty in ("", " \n\t "):
+                for empty in ("", " \n\t ", "\ufeff", "\xa0"):
                     self.assertEqual(self.refusal(edit(field, empty)), f"{LABELS[field]} can't be empty")
                 for other in (None, 0, 5, True, ["a"], {"a": 1}):
                     self.assertTrue(self.refusal(edit(field, other)).startswith(LABELS[field]))
@@ -329,7 +329,7 @@ class SettingsPageTest(unittest.TestCase):
     def test_the_page_and_the_server_agree_on_every_text(self):
         where = {"team": (None, "#team-name"), "pmCommand": (None, "#pm-cmd")}
         cases = [(field, value) for field, limit in LIMITS.items()
-                 for value in [f"a  {c}b" for c in CHARS] + PHRASES + ["", " ", " x ", "|<\n|\x07", "😀" * limit, "😀" * limit + "x"]]
+                 for value in [v for c in CHARS for v in (f"a  {c}b", f"{c}x{c}", c)] + PHRASES + ["", " ", " x ", "|<\n|\x07", "😀" * limit, "😀" * limit + "x"]]
         runs = self.page([[[*where.get(field, ("backend", field)), value]] for field, value in cases])
         for (field, value), run in zip(cases, runs):
             with self.subTest(field=field, value=ascii(value)):
@@ -360,28 +360,37 @@ class SettingsPageTest(unittest.TestCase):
         for run in runs:
             self.assertIsNone(run["sent"])
             self.assertTrue(run["toast"].startswith("Emre: "), run["toast"])
+        unnamed = {"team": "Shop", "members": [{"id": "backend", "name": " ", "role": "x"}]}
+        for field, value in (("role", ""), ("model", "no spaces"), ("model", "")):
+            run = self.page([[["backend", "model-sel", "__custom"], ["backend", field, value], ["backend", "role", ""]]], unnamed)[0]
+            self.assertTrue(run["toast"].startswith("backend: "), run["toast"])
 
     def test_an_empty_custom_model_blocks_the_save(self):
         roster = json.loads(json.dumps(ROSTER))
-        custom, other = ["backend", "model-sel", "__custom"], ["pm", "role", "Lead"]
+        choose, alias, other = ["backend", "model-sel", "__custom"], ["backend", "model", "Opus"], ["pm", "role", "Lead"]
+        redraw = ["bulk", "none", "haiku"]  # the bulk button draws every agent again, also the ones it skips
         for model in (None, "opus", "claude-x"):
             if model:
                 roster["members"][1]["model"] = model
-            blocked = [[custom, ["backend", "model", blank], other, *bulk]
-                       for blank in ("", "  ") for bulk in ([], [["bulk", "none", "haiku"]])]
-            runs = self.page([*blocked, [custom, ["backend", "model", ""], ["bulk", "eng", "haiku"]],
-                              [custom, ["backend", "model", "Claude-Y"]], [["backend", "model-sel", ""], other]], roster)
-            with self.subTest(model=model):
-                for run in runs[:4]:
-                    self.assertIsNone(run["sent"])
-                    self.assertTrue(run["failed"])
+            ways = [[choose], [choose, redraw], [choose, alias], [choose, alias, redraw]]
+            if model == "claude-x":  # the box is there without choosing anything
+                ways += [[], [redraw], [alias], [alias, redraw]]
+            emptied = [[*way, ["backend", "model", blank]] for way in ways for blank in ("", "  ")]
+            blocked = [[*steps, other, *more] for steps in emptied for more in ([], [redraw])]
+            for steps, run in zip(blocked, self.page(blocked, roster)):
+                with self.subTest(model=model, steps=steps):
+                    self.assertEqual((run["sent"], run["failed"], run["models"][1]), (None, True, "__custom"))
                     self.assertTrue(run["toast"].startswith("Emre: "), run["toast"])
-                    self.assertEqual(run["models"][1], "__custom")
-                self.assertEqual(runs[4]["sent"], {"members": [{"id": "backend", "model": "haiku"}]})
-                self.assertEqual(runs[4]["models"][1], "haiku")
-                self.assertEqual(runs[5]["sent"], {"members": [{"id": "backend", "model": "claude-y"}]})
-                cleared = [{"id": "backend", "model": ""}] if model else []
-                self.assertEqual(runs[6]["sent"], {"members": [{"id": "pm", "role": "Lead"}, *cleared]})
+            for pick in (["backend", "model-sel"], ["bulk", "eng"]):
+                for chosen in ("", "haiku"):
+                    left = [[*steps, other, [*pick, chosen]] for steps in emptied]
+                    for steps, run in zip(left, self.page(left, roster)):
+                        with self.subTest(model=model, steps=steps):
+                            changed = [{"id": "backend", "model": chosen}] if chosen != (model or "") else []
+                            self.assertEqual(run["sent"], {"members": [{"id": "pm", "role": "Lead"}, *changed]})
+                            self.assertEqual(run["models"][1], chosen)
+        run = self.page([[["backend", "model", "Claude-Y"]]], roster)[0]
+        self.assertEqual(run["sent"], {"members": [{"id": "backend", "model": "claude-y"}]})
 
 
 class OfficeSettingsTest(unittest.TestCase):

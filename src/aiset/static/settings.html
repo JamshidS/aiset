@@ -198,7 +198,7 @@ label.f { display: flex; flex-direction: column; gap: 5px; font-size: 11px; colo
 const $ = (s, el = document) => el.querySelector(s);
 const esc = s => String(s ?? "").replace(/[&<>"']/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
 let D = null;       // last payload from /api/settings
-let draft = null;   // edited copy of the roster fields; a member's `custom` is true while "Custom model id…" is chosen
+let draft = null;   // edited copy of the roster fields; a member's `custom`: "Custom model id…" is chosen
 const FIELDS = ["name", "role", "color", "duty", "model"];
 
 function toast(msg, err) {
@@ -219,16 +219,15 @@ async function load() {
 }
 function resetDraft() {
   draft = { team: D.roster.team || "", pmCommand: D.roster.pmCommand || "claude --agent pm",
-            members: D.roster.members.map(m => Object.fromEntries(["id", ...FIELDS].map(k => [k, m[k] ?? ""]))) };
+            members: D.roster.members.map(m => Object.fromEntries(["id", ...FIELDS].map(k => [k, m[k] ?? ""])))
+              .map(m => ({ ...m, custom: !D.models.some(x => x.id === m.model) })) };
 }
 
 /* ---------- agents ---------- */
-const isCustom = m => m.custom || !D.models.some(x => x.id === m.model);
-const modelNote = m => isCustom(m) ? "" : D.models.find(x => x.id === m.model).note;
+const modelNote = m => m.custom ? "" : D.models.find(x => x.id === m.model).note;
 function modelOptions(m) {
-  const custom = isCustom(m);
-  const opts = D.models.map(x => `<option value="${esc(x.id)}"${!custom && x.id === m.model ? " selected" : ""}>${esc(x.label)}</option>`);
-  opts.push(`<option value="__custom"${custom ? " selected" : ""}>Custom model id…</option>`);
+  const opts = D.models.map(x => `<option value="${esc(x.id)}"${!m.custom && x.id === m.model ? " selected" : ""}>${esc(x.label)}</option>`);
+  opts.push(`<option value="__custom"${m.custom ? " selected" : ""}>Custom model id…</option>`);
   return opts.join("");
 }
 function renderAgents() {
@@ -243,7 +242,7 @@ function renderAgents() {
       <div class="role-c"><input type="text" data-k="role" value="${esc(m.role)}" aria-label="Role"></div>
       <div class="model">
         <select data-k="model-sel" aria-label="Model of ${esc(m.name)}">${modelOptions(m)}</select>
-        <input type="text" data-k="model" value="${esc(m.model)}" placeholder="e.g. claude-sonnet-5-5" style="display:${isCustom(m) ? "" : "none"};font-family:var(--mono);font-size:12px" aria-label="Custom model id">
+        <input type="text" data-k="model" value="${esc(m.model)}" placeholder="e.g. claude-sonnet-5-5" style="display:${m.custom ? "" : "none"};font-family:var(--mono);font-size:12px" aria-label="Custom model id">
         <div class="hintline" data-note>${esc(modelNote(m) || (m.model ? "used as written in the agent file" : ""))}</div>
       </div>
       <button class="exp" title="Duty" aria-label="Show duty">▾</button>
