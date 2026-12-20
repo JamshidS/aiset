@@ -299,7 +299,7 @@ function problem(c) {
   if (top) return top;
   for (const m of draft.members) {
     const who = (D.roster.members.find(x => x.id === m.id).name.trim() || m.id) + ": ", e = c.members?.find(x => x.id === m.id) || {};
-    if (m.custom && !m.model) return `${who}type a custom model id, or choose Default`;
+    if (m.custom && m.model === "") return `${who}type a custom model id, or choose Default`;
     const text = texts(e, who);
     if (text) return text;
     if (e.model && !/^[a-z0-9][a-z0-9.\-\[\]]{0,63}$/.test(e.model)) return `${who}"${e.model}" isn't a model alias or id`;

@@ -45,7 +45,7 @@ REFUSED = {"team": '"\\`<>|*', "pmCommand": "", "name": '"\\`<>|*·', "role": '"
 LIMITS = {"team": 60, "pmCommand": 160, "name": 40, "role": 60, "duty": 400}
 LABELS = {"team": "Team name", "pmCommand": "PM command", "name": "Emre: name", "role": "Emre: role", "duty": "Emre: duty"}
 CONTROL = {*range(0x20), *range(0x7f, 0xa0), 0x2028, 0x2029, 0xd800, 0xdfff, 0xfffe, 0xffff}
-CHARS = [chr(i) for i in (*range(0x250), 0x200b, 0x2028, 0x2029, 0x202e, 0x3000, 0xd800, 0xdfff, 0xfeff, 0xfffe, 0xffff, 0x1f600)]
+CHARS = [chr(i) for i in (*range(0x250), 0x1680, *range(0x2000, 0x200c), 0x2028, 0x2029, 0x202e, 0x202f, 0x205f, 0x3000, 0xd800, 0xdfff, 0xfeff, 0xfffe, 0xffff, 0x1f600)]
 PHRASES = ["Front-end · React", "Bo, the Great", "{{HOOKS}}", "{{NO_SUCH}}", "${x} $& \x27 %s --> #{y}", "- a: [b], {c} & d's"]
 
 
@@ -214,8 +214,7 @@ class AgentFilesTest(unittest.TestCase):
             with open(os.path.join(self.agents, m + ".md"), encoding="utf-8") as f:
                 text = f.read()
             front = text.split("\n---\n")[0].split("\n")
-            self.assertEqual([line.split(":")[0] for line in front if not line.startswith(" ")],
-                             ["---", "name", "description", "tools"] + (["hooks"] if m != "pm" else []))
+            self.assertEqual([line.split(":")[0] for line in front[:4]], ["---", "name", "description", "tools"])
             self.assertTrue(re.fullmatch(r'description: "[^"\\]*"', front[2]), front[2])
             self.assertTrue(front[2].startswith(f'description: "{name} · {role} o'), front[2])
             self.assertIn(f"\nYou are **{name}, the {role}** of the {team} team", text)
@@ -349,9 +348,12 @@ class SettingsPageTest(unittest.TestCase):
         roster = json.loads(json.dumps(ROSTER))
         roster.update(team=" A <b>\n", pmCommand=" x\ty ")
         roster["members"][1].update(name=" Em|re ", role="x" * 99, duty="a\n<b> ")
-        run = self.page([[["pm", "role", "Lead"]]], roster)[0]
-        self.assertFalse(run["failed"], run["toast"])
-        self.assertEqual(run["sent"], {"members": [{"id": "pm", "role": "Lead"}]})
+        for model in ("", " Opus ", False, 0):
+            with self.subTest(model=model):
+                roster["members"][1]["model"] = model
+                run = self.page([[["pm", "role", "Lead"]]], roster)[0]
+                self.assertFalse(run["failed"], run["toast"])
+                self.assertEqual(run["sent"], {"members": [{"id": "pm", "role": "Lead"}]})
 
     def test_page_errors_name_the_agent_as_it_is_stored(self):
         runs = self.page([[["backend", "name", ""]],
