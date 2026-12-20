@@ -9,6 +9,14 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 - `aiset run` reads numbered acceptance criteria from an issue with the full `extract_ac`: `AC-<n>:` lines, an "Acceptance criteria" section, or `- [ ]` task lists, in that order; code fences and HTML comments are skipped (#114).
 
+### Fixed
+
+- Settings saves names, roles, duties, the team name and the PM command as you type them, without the whitespace around them, or refuses them and says which character or limit is the problem. Characters like `\` and `·` used to be removed, runs of spaces collapsed and long text cut, while the page said "Saved" (#25).
+- The office shows the PM command, and every page the team name, as stored. Quotes, backslashes, backticks and angle brackets used to be left out (#25).
+- Settings errors name the agent they are about (#25).
+- "Custom model id…" with an empty box no longer saves the agent as Default; the save is refused until you type an id or choose another model (#25).
+- Renaming an agent whose name contains `, the ` no longer leaves part of the old name in its file, and `{{...}}` in a name, role, duty or team name is plain text to `aiset-init` (#25).
+
 ## [0.3.2] - 2026-12-04
 
 ### Added

@@ -163,8 +163,8 @@ label.f { display: flex; flex-direction: column; gap: 5px; font-size: 11px; colo
       <h2>Team</h2>
       <p class="sub">Shown in the page titles and the top bar. The PM command is what the office tells you to run to talk to the PM.</p>
       <div class="grid2">
-        <label class="f">Team name<input type="text" id="team-name" maxlength="60"></label>
-        <label class="f">PM command<input type="text" id="pm-cmd" maxlength="160" style="font-family:var(--mono);font-size:12.5px"></label>
+        <label class="f">Team name<input type="text" id="team-name"></label>
+        <label class="f">PM command<input type="text" id="pm-cmd" style="font-family:var(--mono);font-size:12.5px"></label>
       </div>
     </section>
 
@@ -198,7 +198,7 @@ label.f { display: flex; flex-direction: column; gap: 5px; font-size: 11px; colo
 const $ = (s, el = document) => el.querySelector(s);
 const esc = s => String(s ?? "").replace(/[&<>"']/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
 let D = null;       // last payload from /api/settings
-let draft = null;   // edited copy of the roster fields
+let draft = null;   // edited copy of the roster fields; a member's `custom` is true while "Custom model id…" is chosen
 const FIELDS = ["name", "role", "color", "duty", "model"];
 
 function toast(msg, err) {
@@ -223,10 +223,12 @@ function resetDraft() {
 }
 
 /* ---------- agents ---------- */
-const known = id => D.models.some(m => m.id === id);
-function modelOptions(sel) {
-  const opts = D.models.map(m => `<option value="${esc(m.id)}"${m.id === sel ? " selected" : ""}>${esc(m.label)}</option>`);
-  opts.push(`<option value="__custom"${known(sel) ? "" : " selected"}>Custom model id…</option>`);
+const isCustom = m => m.custom || !D.models.some(x => x.id === m.model);
+const modelNote = m => isCustom(m) ? "" : D.models.find(x => x.id === m.model).note;
+function modelOptions(m) {
+  const custom = isCustom(m);
+  const opts = D.models.map(x => `<option value="${esc(x.id)}"${!custom && x.id === m.model ? " selected" : ""}>${esc(x.label)}</option>`);
+  opts.push(`<option value="__custom"${custom ? " selected" : ""}>Custom model id…</option>`);
   return opts.join("");
 }
 function renderAgents() {
@@ -235,18 +237,17 @@ function renderAgents() {
     const f = D.agentFiles[m.id] || {};
     const flags = !f.exists ? `<span class="flag warn" title="Run aiset-init on the workspace to create it">no agent file</span>`
       : f.generated ? "" : `<span class="flag mute" title="init_team.py won't re-render it; names and models are still synced">hand-edited</span>`;
-    const note = D.models.find(x => x.id === m.model)?.note;
     return `<div class="agent" data-i="${i}" style="--c:${esc(m.color || "#94a3b8")}">
       <input type="color" class="sw" data-k="color" value="${esc(m.color || "#94a3b8")}" title="Colour" aria-label="Colour of ${esc(m.name)}">
-      <div><input type="text" class="name-in" data-k="name" value="${esc(m.name)}" maxlength="40" aria-label="Name"><div class="id">${esc(m.id)} ${flags}</div></div>
-      <div class="role-c"><input type="text" data-k="role" value="${esc(m.role)}" maxlength="60" aria-label="Role"></div>
+      <div><input type="text" class="name-in" data-k="name" value="${esc(m.name)}" aria-label="Name"><div class="id">${esc(m.id)} ${flags}</div></div>
+      <div class="role-c"><input type="text" data-k="role" value="${esc(m.role)}" aria-label="Role"></div>
       <div class="model">
-        <select data-k="model-sel" aria-label="Model of ${esc(m.name)}">${modelOptions(m.model)}</select>
-        <input type="text" data-k="model" value="${esc(m.model)}" placeholder="e.g. claude-sonnet-5-5" maxlength="64" style="display:${known(m.model) ? "none" : ""};font-family:var(--mono);font-size:12px" aria-label="Custom model id">
-        <div class="hintline" data-note>${esc(note || (m.model ? "used as written in the agent file" : ""))}</div>
+        <select data-k="model-sel" aria-label="Model of ${esc(m.name)}">${modelOptions(m)}</select>
+        <input type="text" data-k="model" value="${esc(m.model)}" placeholder="e.g. claude-sonnet-5-5" style="display:${isCustom(m) ? "" : "none"};font-family:var(--mono);font-size:12px" aria-label="Custom model id">
+        <div class="hintline" data-note>${esc(modelNote(m) || (m.model ? "used as written in the agent file" : ""))}</div>
       </div>
       <button class="exp" title="Duty" aria-label="Show duty">▾</button>
-      <div class="more"><label class="f">Duty<textarea data-k="duty" maxlength="400">${esc(m.duty)}</textarea></label></div>
+      <div class="more"><label class="f">Duty<textarea data-k="duty">${esc(m.duty)}</textarea></label></div>
     </div>`;
   }).join("");
   box.querySelectorAll(".agent").forEach(el => {
@@ -255,9 +256,10 @@ function renderAgents() {
       const k = inp.dataset.k;
       if (k === "model-sel") {
         const custom = inp.value === "__custom", txt = $('[data-k="model"]', el);
+        m.custom = custom;
         txt.style.display = custom ? "" : "none";
         if (custom) { txt.focus(); m.model = txt.value.trim(); } else { m.model = inp.value; txt.value = inp.value; }
-        $("[data-note]", el).textContent = D.models.find(x => x.id === m.model)?.note || "";
+        $("[data-note]", el).textContent = modelNote(m);
       } else {
         m[k] = k === "model" ? inp.value.trim().toLowerCase() : inp.value;
         if (k === "color") el.style.setProperty("--c", inp.value);
@@ -268,17 +270,42 @@ function renderAgents() {
   });
   markDirty();
 }
+// untouched, or only whitespace around it differs (a value edited by hand in roster.json may have some)
+const same = (now, was) => now === was || now.trim() === was;
 function changes() {
   const out = {}, members = [];
-  if (draft.team.trim() !== (D.roster.team || "")) out.team = draft.team;
-  if (draft.pmCommand.trim() !== (D.roster.pmCommand || "claude --agent pm")) out.pmCommand = draft.pmCommand;
+  if (!same(draft.team, D.roster.team || "")) out.team = draft.team.trim();
+  if (!same(draft.pmCommand, D.roster.pmCommand || "claude --agent pm")) out.pmCommand = draft.pmCommand.trim();
   draft.members.forEach(m => {
     const o = D.roster.members.find(x => x.id === m.id), e = { id: m.id };
-    for (const k of FIELDS) if (String(m[k] ?? "").trim() !== String(o[k] ?? "")) e[k] = m[k];
+    for (const k of FIELDS) if (!same(String(m[k] ?? ""), String(o[k] ?? ""))) e[k] = String(m[k] ?? "").trim();
     if (Object.keys(e).length > 1) members.push(e);
   });
   if (members.length) out.members = members;
   return out;
+}
+// settings._text's checks on a trimmed value, with the same messages: what's wrong with it, or ""
+function refused(field, value, who = "") {
+  const { label, max, forbidden } = D.text.fields[field], what = who + label, chars = [...value], each = [...new Set(chars)];
+  if (!chars.length) return `${what} can't be empty`;
+  const visible = each.filter(c => forbidden.includes(c));
+  const control = each.filter(c => new RegExp(D.text.control, "u").test(c)).map(c => "U+" + c.codePointAt(0).toString(16).toUpperCase().padStart(4, "0"));
+  if (visible.length || control.length) return `${what} can't contain ${[...visible, ...control].join(" ")}` + (control.length ? " (line break, tab or control character)" : "");
+  return chars.length > max ? `${what} is ${chars.length} characters long, the limit is ${max}` : "";
+}
+// why these changes can't be saved, or ""
+function problem(c) {
+  const texts = (edit, who) => Object.keys(D.text.fields).filter(k => k in edit).map(k => refused(k, edit[k], who)).find(Boolean);
+  const top = texts(c);
+  if (top) return top;
+  for (const m of draft.members) {
+    const who = (D.roster.members.find(x => x.id === m.id).name.trim() || m.id) + ": ", e = c.members?.find(x => x.id === m.id) || {};
+    if (m.custom && !m.model) return `${who}type a custom model id, or choose Default`;
+    const text = texts(e, who);
+    if (text) return text;
+    if (e.model && !/^[a-z0-9][a-z0-9.\-\[\]]{0,63}$/.test(e.model)) return `${who}"${e.model}" isn't a model alias or id`;
+  }
+  return "";
 }
 function markDirty() {
   const c = changes(), n = (c.members?.length || 0) + ("team" in c) + ("pmCommand" in c);
@@ -293,14 +320,13 @@ $("#bulk-go").addEventListener("click", () => {
   const who = $("#bulk-who").value, model = $("#bulk-model").value;
   const zoneOf = id => D.roster.members.find(x => x.id === id)?.zone;
   draft.members.forEach(m => {
-    if (who === "all" || (who === "eng" && zoneOf(m.id) === "eng") || (who === "other" && m.id !== "pm")) m.model = model;
+    if (who === "all" || (who === "eng" && zoneOf(m.id) === "eng") || (who === "other" && m.id !== "pm")) { m.model = model; m.custom = false; }
   });
   renderAgents();
 });
 $("#save").addEventListener("click", async () => {
-  const c = changes();
-  const bad = c.members?.find(m => "model" in m && m.model && !/^[a-z0-9][a-z0-9.\-\[\]]{0,63}$/.test(m.model));
-  if (bad) return toast(`${draft.members.find(x => x.id === bad.id).name}: "${bad.model}" isn't a model alias or id`, true);
+  const c = changes(), bad = problem(c);
+  if (bad) return toast(bad, true);
   $("#save").disabled = true;
   try {
     D = await post({ roster: c });

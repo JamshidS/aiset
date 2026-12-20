@@ -248,6 +248,8 @@ Everything you'd otherwise edit by hand, in one page (**Settings** in the top ba
 - **Office layout**: close any side-panel tab (or the whole panel), rooms (Claude sessions, Quality, Infrastructure, Contractors), the Brain and Architecture links, the token pills, assignment lines, the "needs you" banner and the PM hint; pick the first tab and the floor view. Each side-panel tab also has an **×** in the office; closed tabs come back from Settings.
 - **Time windows**: the office window and the Brain/task history, applied without a restart. `--hours` and `--brain-days` still override them for that run.
 
+Names, roles, duties, the team name and the PM command are saved exactly as you type them, without the whitespace around them; nothing else is changed silently. A text that is empty, too long, or has a line break, tab or other control character is refused with a message, and so is one with a character that would break the agent files: `"` `\` `` ` `` `<` `>` `|` `*` in the team name, names and roles, `·` in names, `|` and `<` in duties.
+
 Layout and windows are stored in `<team>/settings.json`. The page only accepts writes from the office itself (same host, JSON requests).
 
 ## Renaming agents

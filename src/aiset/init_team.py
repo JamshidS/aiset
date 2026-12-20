@@ -336,11 +336,11 @@ def scope_root_owner(roster, repos):
 def render(template, values):
     with open(os.path.join(TEMPLATES, template), encoding="utf-8") as f:
         text = f.read()
-    for k, v in values.items():
-        text = text.replace("{{" + k + "}}", str(v))
-    missing = sorted(set(re.findall(r"\{\{(\w+)\}\}", text)))
+    missing = sorted(set(re.findall(r"\{\{(\w+)\}\}", text)) - set(values))
     if missing:
         raise SystemExit(f"{template}: no value for {', '.join(missing)}")
+    # one pass: {{...}} inside a value (a name, a README line) is text, not a placeholder
+    text = re.sub(r"\{\{(\w+)\}\}", lambda m: str(values[m.group(1)]), text)
     return text.rstrip() + "\n\n" + MARKER + "\n"
 
 
