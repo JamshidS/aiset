@@ -59,6 +59,178 @@ class Workspace(unittest.TestCase):
                          + [archmap.text(self.data, r["id"]) for r in self.data["repos"]])
 
 
+class ConfigUrlTest(Workspace):
+    """A URL in a unit's own configuration links it to the service its host names."""
+    def setUp(self):
+        super().setUp()
+        self.repos("api", "orders", "user")
+
+    def test_every_kind_of_configuration(self):
+        for path, text in (("docker-compose.yml", "services:\n  api:\n    build: .\n    environment:\n      X: http://orders:80\n"),
+                           ("docker-compose.yml", "services:\n  api:\n    image: shop/api\n    environment:\n      - X=http://orders:80\n"),
+                           ("deploy/compose.yaml", "services:\n  app:\n    build: ..\n    environment: {X: 'http://orders:80'}\n"),
+                           ("compose.yml", 'services:\n  api:\n    build: .\n    environment:\n      X: "{\\"a\\": \\"http://orders:80\\"}"  # json\n'),
+                           ("docker-compose.override.yml", "services:\n  app:\n    environment:\n    - \"X=http://orders:80\"\n"),
+                           (".env.example", "export X=\"http://orders:80\"\n"),
+                           ("k8s/app.yaml", "kind: Deployment\nspec:\n  env:\n    - name: X\n      value: http://orders:80\n"),
+                           ("k8s/app.yaml", "kind: ConfigMap\ndata:\n  X: http://orders:80\n"),
+                           ("k8s/app.yaml", "kind: ConfigMap\ndata:\n  X: |\n    # http://user:80\n    // http://user:80\n    orders.url=http://orders:80 # http://user:80\n  Y: z\n")):
+            with self.subTest(path=path, text=text):
+                self.write("api/" + path, text)
+                self.build()
+                self.assertEqual(self.links(), {("api", "orders")})
+                evidence = next(e for e in self.data["edges"] if e["to"] == "orders")["evidence"]
+                self.assertEqual([(e["file"], e["text"]) for e in evidence], [(path, "env X")])
+                line = text.splitlines()[evidence[0]["line"] - 1]
+                self.assertIn("http://orders:80", line)
+                os.remove(os.path.join(self.root, "api", *path.split("/")))
+
+    def test_settings_that_are_no_call(self):
+        for name in ("EUREKA_CLIENT_SERVICEURL_DEFAULTZONE", "eureka.url", "defaultZone", "CORS_ORIGINS", "ALLOWED_ORIGIN", "OAUTH_REDIRECT_URI", "corsAllowed", "ORDERS_CALLBACK_URL"):
+            for path, text in (("compose.yml", "services:\n  api:\n    build: .\n    environment:\n      - {}=http://orders:80\n"),
+                               ("k8s/a.yaml", "env:\n  - name: {}\n    value: http://orders:80\n"), ("k8s/a.yaml", "data:\n  {}: http://orders:80\n"),
+                               ("k8s/a.yaml", "data:\n  app.properties: |\n    {}=http://elsewhere:80,http://orders:80\n"), ("k8s/a.yaml", "{}:\n  url: http://orders:80\n"),
+                               ("k8s/a.yaml", "args: ['--{}=http://orders:80']\n")) + (((".env.example", "{}=http://orders:80\n"),) if "." not in name else ()):
+                with self.subTest(name=name, text=text):
+                    self.write("api/" + path, text.format(name))
+                    self.build()
+                    found = self.links()
+                    self.write("api/" + path, text.format("ORIGINAL_ORIGINATION_URL"))
+                    self.build()
+                    os.remove(os.path.join(self.root, "api", *path.split("/")))
+                    self.assertEqual((found, self.links()), (set(), {("api", "orders")}))
+
+    def links_of(self, value):
+        self.write("api/.env.example", f"X={value}\n")
+        self.build()
+        return self.links()
+
+    def test_hosts_that_are_a_service(self):
+        for value in ("http://orders", "https://orders/x", "ws://orders:1", "lb://orders", "http://orders.default.svc.cluster.local:8080", "http://orders.default.svc:8080",
+                      "http://user:secret@orders:8080/", "http://user@orders", "http://user:p@ss@orders:80", "http://orders:80?user=secret", "http://orders:${PORT}/",
+                      "${X:-http://orders:80}", "http://a.example.com,http://orders:80", "http://user:80@orders",
+                      "'a # b http://orders:80'", "\"a # b http://orders:80\" # c"):
+            with self.subTest(value=value):
+                self.assertEqual(self.links_of(value), {("api", "orders")})
+                self.assertNotIn("secret", self.printed())
+
+    def test_hosts_that_are_not(self):
+        for value in ("http://api.example.com", "http://orders.example.com", "http://orders.default.svc.example.com", "http://orders.default", "http://elsewhere:80",
+                      "http://user:secret@elsewhere:80/", "http://user:80@elsewhere", "redis://orders:6379", "orders", "x # http://orders:80", "it's fine # don't use http://orders:80", "'a' # 'http://orders:80'", "http://elsewhere/?next=http://orders:80",
+                      "http://api:80"):
+            with self.subTest(value=value):
+                self.assertEqual(self.links_of(value), set())
+                self.assertNotIn("elsewhere", self.printed())
+                self.assertNotIn("secret", self.printed())
+
+    def test_kubernetes_hosts_in_code_and_spring_properties(self):
+        for path, text in (("app.py", 'URL = "http://orders.default.svc.cluster.local:8080"\n'), ("application.yml", "x:\n  y: http://orders.default.svc:8080/a\n")):
+            with self.subTest(path=path):
+                self.write("api/" + path, text)
+                self.build()
+                self.assertEqual(self.links(), {("api", "orders")})
+                os.remove(os.path.join(self.root, "api", path))
+
+    def test_another_services_settings_are_not_the_units(self):
+        for text in ("services:\n  api:\n    build: .\n  proxy:\n    image: nginx\n    environment:\n      X: http://orders:80\n",
+                     "services:\n  user:\n    image: shop/user\n    environment:\n      X: http://orders:80\n",
+                     "services:\n  u:\n    build: ../user\n    environment:\n      X: http://orders:80\n",
+                     "services:\n  db:\n    image: postgres\n    environment:\n      X: http://orders:80\n",
+                     "services:\n  api:\n    build: .\n    environment:\n      - 'hunter2 x=http://orders:80'\n",
+                     "services:\n  api:\n    build: .\n    environment:\n      X: http://orders:80\n  orders:\n    build: ./mock\n"):
+            with self.subTest(text=text):
+                self.write("api/docker-compose.yml", text)
+                self.build()
+                self.assertEqual(self.links(), set())
+
+    def test_a_manifest_named_after_another_service_is_not_the_units(self):
+        self.write("api/k8s/all.yaml", "metadata:\n  name: user\ndata:\n  X: http://orders:80\n---\nmetadata:\n  name: api\ndata:\n  Y: http://user:80\n")
+        self.build()
+
+        self.assertEqual(self.links(), {("api", "user")})
+        self.assertEqual(next(e for e in self.data["edges"] if e["to"] == "user")["evidence"][0]["line"], 9)
+
+    def test_a_manifest_belongs_to_the_unit_its_name_starts_with(self):
+        self.repos("infra", "user-admin")
+        for name, links in (("user-deployment", set()), ("User_config", set()), ("user-admin-config", set()), ("infra", {("infra", "orders")}), ("infra-user", {("infra", "orders")}),
+                            ("users", {("infra", "orders")}), ("shared", {("infra", "orders")})):
+            with self.subTest(name=name):
+                self.write("infra/k8s/all.yaml", f"metadata:\n  name: {name}\ndata:\n  X: http://orders:80\n")
+                self.build()
+                self.assertEqual(self.links(), links)
+        self.write("user/k8s/all.yaml", "metadata:\n  name: user-admin-config\ndata:\n  X: http://orders:80\n---\nmetadata:\n  name: user-config\ndata:\n  X: http://api:80\n")
+        self.write("user-admin/k8s/all.yaml", "metadata:\n  name: user-admin-config\ndata:\n  X: http://api:80\n")
+        self.write("infra/k8s/all.yaml")
+        self.build()
+
+        self.assertEqual(self.links(), {("user", "api"), ("user-admin", "api")})
+
+    def test_each_item_of_a_manifest_list_has_its_own_name(self):
+        item = "- metadata:\n    name: {}\n  data:\n    X: http://{}:80\n"
+        self.write("api/k8s/all.yaml", "kind: List\nitems:\n" + item.format("user-config", "orders") + item.format("api-config", "user"))
+        self.build()
+
+        self.assertEqual(self.links(), {("api", "user")})
+
+    def test_a_manifest_may_leave_out_the_service_in_a_units_name(self):
+        self.repos("infra", "billing-service", "ledger-service", "ledger", "acme-service", "acme-web", "acme_web", "cart", "service", "账单")
+        linked, left_out = True, False
+        for name, unit, expected in (("billing", "infra", left_out), ("billing", "billing-service", linked), ("billing-deployment", "billing-service", linked), ("ledger", "ledger", linked),
+                                     ("ledger", "ledger-service", left_out), ("acme", "infra", left_out), ("acme-cart", "cart", linked), ("acme-web-config", "cart", left_out), ("acme-web-config", "acme-web", linked), ("acme-web-config", "acme_web", linked), ("", "infra", linked)):
+            with self.subTest(name=name, unit=unit):
+                self.write(f"{unit}/k8s/app.yaml", f"metadata:\n  name: {name}\ndata:\n  X: http://orders:80\n")
+                self.build()
+                os.remove(os.path.join(self.root, unit, "k8s", "app.yaml"))
+                self.assertEqual(self.links(), {(unit, "orders")} if expected else set())
+
+    def test_manifest_evidence_says_env_only_for_an_environment_variable(self):
+        for text, shown in (("env:\n  - name: orders_url\n    value: http://orders:80\n", "env orders_url"), ("data:\n  ORDERS_URL: http://orders:80\n", "env ORDERS_URL"),
+                            ("data:\n  orders.url: http://orders:80\n", "orders.url"), ("args: ['--upstream=http://orders:80']\n", "args"), ("params:\n  - name: odd name hunter2\n    value: http://orders:80\n", "value")):
+            with self.subTest(text=text):
+                self.write("api/k8s/app.yaml", text)
+                self.build()
+                self.assertEqual([e["evidence"][0]["text"] for e in self.data["edges"]], [shown])
+
+    def test_a_text_block_ends_at_the_next_key(self):
+        self.write("api/k8s/app.yaml", "data:\n  X: |\n    a=b\n  Y: http://orders:80\n")
+        self.build()
+
+        self.assertEqual([e["evidence"][0]["text"] for e in self.data["edges"]], ["env Y"])
+
+    def test_a_workflow_is_not_a_manifest(self):
+        self.write("api/.github/workflows/deploy.yml", "env:\n  X: http://orders:80\n")
+        self.build()
+
+        self.assertEqual(self.links(), set())
+
+    def test_a_service_wins_over_another_ones_alias(self):
+        self.write("api/package.json", '{"name": "orders"}')
+        self.write("user/.env.example", "X=http://orders:80\n")
+        self.build()
+
+        self.assertEqual(self.links(), {("user", "orders")})
+
+    def test_code_and_configuration_share_one_label(self):
+        self.write("api/app.py", 'URL = "http://orders:80/"\n')
+        self.write("api/.env.example", "X=http://orders:80\n")
+        self.build()
+
+        self.assertEqual([e["label"] for e in self.data["edges"] if e["to"] == "orders"], ["HTTP · 2"])
+
+
+class YamlTest(unittest.TestCase):
+    def test_a_list_item_is_one_step_wherever_the_dash_stands(self):
+        for text in ("a:\n- x\n- b: y\n  c: z\nd: e\n", "a:\n  - x\n  - b: y\n    c: z\nd: e\n", "a: [x, {b: y, c: z}]\nd: e\n", "a: [x, {b: y, 'c': \"z\"}] # f\nd: 'e' # 'g'\n"):
+            with self.subTest(text=text):
+                found = [(["-" if isinstance(k, int) else k for k in path], value) for path, (value, _) in archmap._yaml(text).items() if value]
+                self.assertEqual(found, [(["a", "-"], "x"), (["a", "-", "b"], "y"), (["a", "-", "c"], "z"), (["d"], "e")])
+
+    def test_a_quote_opens_a_string_only_where_a_value_starts(self):
+        for text, values in (("a: [it's, 'b, # c', d]\n", ["it's", "b, # c", "d"]), ("a: it's # don't\n", ["it's"]), ("a: 'it''s # b' # c\n", ["it's # b"]), ('a: "b \\" # c"\n', ['b " # c'])):
+            with self.subTest(text=text):
+                self.assertEqual([value for value, _ in archmap._yaml(text).values()], values)
+
+
 class KindTest(Workspace):
     REACT = '{"dependencies": {"react": "18", "pg": "8"}}'
 

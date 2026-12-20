@@ -11,6 +11,8 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ### Fixed
 
+- Architecture view: a URL in a compose file, a Kubernetes manifest or an `.env.example` links to the service its host names. Nothing else of the value is kept. Eureka, CORS, redirect and callback settings are not calls and give no link (#30).
+- Architecture view: Kubernetes hosts such as `orders.default.svc.cluster.local` are recognized as the service `orders` (#30).
 - Architecture view: a `package.json` in a subfolder no longer turns a backend into a frontend when the service's code is mainly Python, Java, Go or the like, or when the only manifest in its root names a backend framework. The same goes for a Node server whose root `package.json` has a server framework in its `dependencies` and no web one (#30).
 - Architecture view: the `*.txt` files under `requirements/` are read, and `-r` includes are followed. A constraints file installs nothing: `-c` is not followed, a file or folder under `requirements/` with "constraint" in its name is skipped, and a `requirements-constraints.txt` is no longer read either (#30).
 
