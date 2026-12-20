@@ -3,12 +3,52 @@ import json
 import os
 import sys
 import tempfile
+import time
 import unittest
 from unittest.mock import patch
 
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "src"))
 
 from aiset import archmap  # noqa: E402
+
+COMPOSE = """\
+x-shared: &shared
+  REDIS_HOST: cache
+  REVIEWS_URL: http://reviews:8000
+
+services:
+  postgres:
+    image: postgres:16
+    environment:
+      POSTGRES_PASSWORD: hunter2
+  cache:
+    image: redis:7
+  kafka:
+    image: bitnami/kafka:3
+  catalog:
+    build: ./catalog-service
+    environment:
+      DATABASE_URL: postgresql+psycopg2://admin:hunter2@postgres:5432/catalog
+  insights:
+    build:
+      context: ./insights
+    environment:
+      - CATALOG_API=http://catalog:8000/v1?token=hunter2
+      # - REVIEWS_API=http://reviews:8000
+      - KAFKA_USER=kafka
+  reviews:
+    build: {context: ., dockerfile: reviews/Dockerfile}
+    depends_on: [kafka]
+    environment:
+      <<: *shared
+      REVIEWS_URL: http://localhost:8000
+  seed:
+    build: ./tools/seed
+    environment:
+      CATALOG_URL: http://catalog:8000
+      SEED_ONLY: "1"
+"""
+
 
 class Workspace(unittest.TestCase):
     def setUp(self):
@@ -57,6 +97,292 @@ class Workspace(unittest.TestCase):
         """Everything a reader can see of the map."""
         return "\n".join([json.dumps(self.data), archmap.text(self.data), archmap.mermaid(self.data, True)]
                          + [archmap.text(self.data, r["id"]) for r in self.data["repos"]])
+
+
+class RootComposeTest(Workspace):
+    def setUp(self):
+        super().setUp()
+        self.monorepo("catalog-service", "insights", "reviews")
+        self.write("catalog-service/requirements.txt", "fastapi\npsycopg2-binary\nredis\n")
+        self.write("docker-compose.yml", COMPOSE)
+
+    def test_each_build_form_gives_the_service_to_its_unit(self):
+        self.build()
+
+        for unit in ("catalog-service", "insights", "reviews"):
+            self.assertEqual(self.deploys(unit), {"Docker Compose": "../docker-compose.yml"})
+
+    def test_a_url_to_a_compose_service_links_to_the_unit_it_builds(self):
+        self.build()
+
+        self.assertEqual(self.links(), {("insights", "catalog-service")})
+        edge = next(e for e in self.data["edges"] if e["to"] == "catalog-service")
+        self.assertEqual(edge["evidence"], [{"type": "config", "file": "../docker-compose.yml", "line": 22, "text": "env CATALOG_API"}])
+
+    def test_a_unit_is_wired_only_to_what_its_own_service_names(self):
+        self.build()
+
+        self.assertEqual(self.components("catalog-service"), {"postgres": "wired", "redis": "declared"})
+        self.assertEqual(self.components("insights"), {})  # KAFKA_USER=kafka names a user, not a host
+        self.assertEqual(self.components("reviews"), {"kafka": "configured", "redis": "configured"})
+
+    def test_env_names_go_only_to_the_built_unit(self):
+        self.build()
+
+        self.assertEqual({r["id"]: r["env_count"] for r in self.data["repos"]}, {"catalog-service": 1, "insights": 2, "reviews": 2})
+
+    def test_no_value_is_shown(self):
+        self.build()
+
+        for private in ("hunter2", "admin", "token=", "localhost", "/v1"):
+            self.assertNotIn(private, self.printed())
+
+    def test_a_compose_service_name_is_known_to_the_code(self):
+        self.write("docker-compose.yml", COMPOSE + "  redis:\n    build: ./insights\n")
+        self.write("reviews/app.py", 'URLS = "http://catalog:8000/", "http://redis:8000/"\n')
+        self.build()
+
+        self.assertLessEqual({("reviews", "catalog-service"), ("reviews", "insights")}, self.links())
+
+    def test_a_service_name_that_builds_two_things_is_not_known_to_the_code(self):
+        self.write("compose.yml", "services:\n  app:\n    build: ./insights\n")
+        for other in ("./reviews", "./tools/app"):
+            with self.subTest(other=other):
+                self.write("compose.other.yml", f"services:\n  app:\n    build: {other}\n")
+                self.build()
+                self.assertEqual(archmap.resolve(self.data, "app"), (None, []))
+
+    def test_a_service_that_builds_nothing_gives_nothing(self):
+        self.write("docker-compose.yml", "services:\n  insights:\n    build: ./insights\n")
+        self.write("docker-compose.override.yml", "services:\n  insights:\n    environment:\n      X: http://reviews:80\n  reviews:\n    image: shop/reviews\n"
+                                                  "    environment:\n      X: http://insights:80\nx-old:\n  reviews:\n    build: ./reviews\n")
+        self.build()
+
+        self.assertEqual(self.links(), set())
+        self.assertEqual([(r["env_count"], self.deploys(r["id"])) for r in self.data["repos"]], [(0, {}), (0, {"Docker Compose": "../docker-compose.yml"}), (0, {})])
+
+    def test_every_way_to_write_a_service(self):
+        for text in ("services:\n  a:\n    build: ${CTX:-./insights}\n    environment:\n      X: http://reviews:80\n",
+                     "services:\n  a:\n    build:\n      dockerfile: insights/Dockerfile\n    environment:\n      X: http://reviews:80\n",
+                     "\"services\":\n  'a':\n    \"build\": ./insights\n    'environment': {\"X\": \"http://reviews:80\"}\n",
+                     "services:\n  a:\n    build: {dockerfile: insights/Dockerfile}\n    environment:\n      X: http://reviews:80\n",
+                     "x: &x\n  environment: {X: 'http://reviews:80'}\nservices:\n  a:\n    <<: *x\n    build: ./insights\n",
+                     "x: &x http://reviews:80\nservices:\n  a:\n    build: ./insights\n    environment:\n      X: *x\n",
+                     "\ufeffservices:\n  a:\n    build: ./insights\n    environment:\n      X: http://reviews:80\n",
+                     "x: &x\n  A: b\ny: &y\n  X: http://reviews:80\nservices:\n  a:\n    build: ./insights\n    environment:\n      <<: [*x, *y]\n"):
+            with self.subTest(text=text):
+                self.write("docker-compose.yml", text)
+                self.build()
+                self.assertEqual(self.links(), {("insights", "reviews")})
+                line = next(e for e in self.data["edges"] if e["to"] == "reviews")["evidence"][0]["line"]
+                self.assertIn("http://reviews:80", text.splitlines()[line - 1])
+
+    def test_a_shared_setting_counts_once(self):
+        self.write("docker-compose.yml", "x-env: &env\n  X: http://reviews:80\nservices:\n"
+                                         + "".join(f"  {name}:\n    build: ./insights\n    environment: *env\n" for name in ("web", "worker", "beat")))
+        self.build()
+
+        edge = next(e for e in self.data["edges"] if e["to"] == "reviews")
+        self.assertEqual((edge["label"], len(edge["evidence"])), ("HTTP", 1))
+
+    def test_the_build_context_comes_before_the_dockerfile(self):
+        self.write("docker-compose.yml", "services:\n  a:\n    build:\n      context: ./insights\n      dockerfile: ../reviews/Dockerfile\n")
+        self.build()
+
+        self.assertEqual((self.deploys("insights"), self.deploys("reviews")), ({"Docker Compose": "../docker-compose.yml"}, {}))
+
+    def test_a_service_merged_from_an_anchor_keeps_its_own_environment_whole(self):
+        self.write("docker-compose.yml", "x-base: &base\n  build: ./reviews\n  environment:\n    A: http://insights:80\n"
+                                         "services:\n  one:\n    <<: *base\n    environment:\n      B: http://catalog-service:80\n")
+        self.build()
+
+        self.assertEqual(self.links(), {("reviews", "catalog-service")})
+
+    def test_a_component_is_found_before_a_compose_service_of_that_name(self):
+        self.write("docker-compose.yml", "services:\n  redis:\n    build: ./insights\n  desk:\n    build: ./reviews\n")
+        self.build()
+
+        self.assertEqual([archmap.resolve(self.data, q)[0:2][1]["id"] for q in ("redis", "desk", "insights")], ["c:redis", "reviews", "insights"])
+
+    def test_a_compose_service_name_changes_no_other_answer(self):
+        self.write("insights/package.json", '{"name": "desk"}')
+        self.write("reviews/app.py", "class BillingClient:\n    pass\nURL = 'http://desk:80/'\n")
+        answers = {"desk": "insights", "billing": "x:billing", "review": "reviews", "catalog-service": "catalog-service"}  # an application, an outside service, a part of a name, a unit
+        for services in ("", "".join(f"  {name}:\n    build: ./{'reviews' if name == 'review' else 'catalog-service'}\n" for name in answers), "".join(f"  {name}:\n    build: ./insights\n" for name in answers)):
+            with self.subTest(services=services):
+                self.write("docker-compose.yml", "services:\n" + services + "  till:\n    build: ./insights\n")
+                self.build()
+                self.assertEqual({q: archmap.resolve(self.data, q)[1]["id"] for q in answers}, answers)
+                self.assertEqual(archmap.resolve(self.data, "till")[1]["id"], "insights")
+                self.assertEqual(self.links(), {("reviews", "insights")})
+
+    def test_an_application_is_found_before_a_component_of_that_name(self):
+        self.write("insights/application.yml", "spring:\n  application:\n    name: scheduler\n")
+        self.write("insights/Jobs.java", "@Scheduled\n")
+        self.write("reviews/app.py", "URL = 'http://scheduler:80/'\n")
+        self.build()
+
+        self.assertIn("scheduler", self.components("insights"))
+        self.assertEqual(archmap.resolve(self.data, "scheduler")[1]["id"], "insights")
+        self.assertEqual([[e["from"] for e in level] for level in archmap.impact(self.data, "scheduler")[1]], [["reviews"]])
+        self.assertEqual([h["to"] for h in archmap.path(self.data, "reviews", "scheduler")[1]], ["insights"])
+
+    def test_a_root_manifest_adds_no_unit_and_no_second_copy(self):
+        self.write("package.json", '{"dependencies": {"react": "18"}}')
+        self.write("compose.yml", "services:\n  site:\n    build: .\n    environment:\n      CATALOG_URL: http://catalog:8000\n")
+        self.build()
+
+        self.assertEqual([r["id"] for r in self.data["repos"]], ["catalog-service", "insights", "reviews"])
+        self.assertEqual(self.links(), {("insights", "catalog-service")})
+
+    def test_a_folder_of_repositories_does_not_read_files_beside_them(self):
+        os.rmdir(os.path.join(self.root, ".git"))
+        for unit in ("catalog-service", "insights", "reviews"):
+            os.makedirs(os.path.join(self.root, unit, ".git"))
+        self.build()
+
+        self.assertEqual(self.links(), set())
+        self.assertEqual(self.deploys("insights"), {})
+
+    def test_broken_yaml_does_not_stop_the_scan(self):
+        for text in ("services:\n  a: [\n  b: {\n - x\n", "services: *none\n", "- a\n-\n- - b\n", "services:\n  - x\n", "a: &a\n  <<: *a\n  b: *a\n", "a: &a\n  services: {}\n<<: *a\n", "a: " + "[" * 3000 + "]" * 3000 + "\n",
+                     "services:\n  a:\n    build: |\n"):
+            with self.subTest(text=text):
+                self.write("docker-compose.yml", text)
+                self.assertEqual(len(self.build()["repos"]), 3)
+
+    def test_nested_aliases_do_not_explode(self):
+        lines = ["x0: &x0\n  k: v\n"] + [f"x{i}: &x{i}\n  a: *x{i - 1}\n  b: *x{i - 1}\n" for i in range(1, 40)]
+        self.write("compose.yml", "".join(lines))
+
+        self.assertEqual(len(self.build()["repos"]), 3)
+
+    def test_large_odd_files_are_read_quickly(self):
+        for name, text in (("escaped quotes", "services:\n  a:\n    build: ./insights\n    environment:\n      X: a" + '\\"' * 60000 + "\n"),
+                           ("aliases", "x: &x\n  K: v\nservices:\n" + "".join(f"  s{i}:\n    build: ./insights\n    environment: *x\n" for i in range(8000)))):
+            with self.subTest(name):
+                self.write("docker-compose.yml", text)
+                start = time.process_time()
+                self.build()
+                self.assertLess(time.process_time() - start, 5)  # quadratic code takes over 40 s
+
+    def test_a_change_to_a_root_file_changes_the_fingerprint(self):
+        before = self.fingerprint()
+        self.write("docker-compose.yml", COMPOSE + "# more\n")
+
+        self.assertNotEqual(self.fingerprint(), before)
+
+
+class RootHostTest(Workspace):
+    """Which env values name an image service as a host."""
+    def wired(self, env):
+        self.write("compose.yml", "services:\n  redis:\n    image: redis:7\n    container_name: shop-redis\n  api:\n    build: api\n"
+                                  f"    environment:\n      {env}\n")
+        self.build()
+        return "redis" in self.components("api")
+
+    def setUp(self):
+        super().setUp()
+        self.monorepo("api")
+
+    def test_values_that_name_the_host(self):
+        for env in ("CACHE: redis://redis:6379/0", "CACHE: redis://:pw@redis/0", "CACHE: 'a:1,redis:6379'", "CACHE_HOST: redis", "cache.host: redis",
+                    "CACHE: ${CACHE:-redis://redis:6379}", "CACHE: redis:${PORT}", "CACHE: redis://a:1,redis:6379/0",
+                    "CACHE: redis://shop-redis:6379", *(f"{name}: redis" for name in ("CACHE_HOSTNAME", "CACHE_HOSTS", "CACHE_ADDR", "CACHE_ADDRESS", "CACHE_SERVER",
+                                                                                      "CELERY_BROKER", "CACHE_URL", "CACHE_URI", "CACHE_ENDPOINT", "CACHE_NODES"))):
+            with self.subTest(env=env):
+                self.assertTrue(self.wired(env))
+
+    def test_values_that_do_not(self):
+        for env in ("CACHE: redis", "CACHE_USER: redis", "CACHE: redis://elsewhere:6379/redis", "CACHE: amqp://redis:redis@elsewhere:5672",
+                    "CACHE: redis://a,redis://b", "CACHE: redis://redis.example.com:6379", "CACHE: other # redis:6379", "CACHE: http://elsewhere/?to=//redis:6379"):
+            with self.subTest(env=env):
+                self.assertFalse(self.wired(env))
+
+    def test_links_and_depends_on_name_the_service(self):
+        for needs in ("links: [redis]", "links: ['redis:cache']", "depends_on: [redis]", "depends_on: {redis: {condition: service_started}}"):
+            with self.subTest(needs=needs):
+                self.write("compose.yml", "services:\n  redis:\n    image: redis:7\n  api:\n    build: api\n    " + needs + "\n")
+                self.build()
+                self.assertEqual(self.components("api"), {"redis": "configured"})
+
+    def test_an_image_shows_no_more_than_its_name(self):
+        for image, shown in (("${REG:-https://u:hunter2@reg}/redis:7", "redis:7"), ("$REG/redis:7", "redis:7"), ("redis:${TAG:-hunter2}", "redis:"), ("${A:-${B:-x}hunter2}/redis:7", "redis:7"),
+                             ("redis:7 hunter2", "redis:7"), ("redis@sha256:hunter2", "redis"), ("shop/redis:7", "shop/redis:7")):
+            with self.subTest(image=image):
+                self.write("compose.yml", "services:\n  redis:\n    image: " + image + "\n  api:\n    build: api\n    depends_on: [redis]\n")
+                self.build()
+                self.assertNotIn("hunter2", self.printed())
+                self.assertEqual([e["text"] for c in self.repo("api")["components"] for e in c["evidence"]], ["image " + shown])
+
+    def test_services_that_are_not_what_they_are_named_after(self):
+        for unit in ("keycloak", "orders"):
+            self.write(f"{unit}/requirements.txt", "fastapi\n")
+        self.write("compose.yml", "services:\n  keycloak:\n    image: keycloak/keycloak\n  orders:\n    build: ./tools/fake\n    image: shop/fake-redis\n"
+                                  "  api:\n    build: api\n    environment:\n      A: http://keycloak:8080\n      B: http://orders:80\n")
+        self.build()
+
+        self.assertEqual(self.links(), set())
+        self.assertEqual(self.components("api"), {"keycloak": "configured"})
+
+
+class RootEnvExampleAndCiTest(Workspace):
+    def setUp(self):
+        super().setUp()
+        self.monorepo("api", "docker", "orders", "ui")
+
+    def test_an_example_value_goes_to_the_units_that_use_the_name(self):
+        self.write(".env.example", "ORDERS_URL=http://orders:8000\n#UI_URL=http://ui:3000\n")
+        self.write("api/app.py", "import os\nurl = os.environ['ORDERS_URL']\nui = os.environ['UI_URL']\n")
+        self.build()
+
+        self.assertEqual(self.links(), {("api", "orders")})
+        self.assertEqual(self.repo("ui")["env_count"], 0)
+
+    def test_an_example_value_reaches_a_unit_through_its_compose_service(self):
+        self.write(".env.example", "PUBLIC_ORDERS=http://orders:8000\n")
+        self.write("compose.yml", "services:\n  api:\n    build: ./api\n    environment:\n      UPSTREAM: ${PUBLIC_ORDERS}\n  ui:\n    build: ./ui\n")
+        self.build()
+
+        self.assertEqual(self.links(), {("api", "orders")})
+
+    def test_a_real_env_file_is_not_read(self):
+        self.write(".env", "ORDERS_URL=http://orders:8000\n")
+        self.write("api/app.py", "import os\nurl = os.environ['ORDERS_URL']\n")
+        try:
+            os.symlink(".env", os.path.join(self.root, ".env.example"))
+        except (OSError, NotImplementedError):
+            pass  # Windows without the symlink privilege
+        self.build()
+
+        self.assertEqual(self.links(), set())
+
+    def test_root_ci_goes_to_the_units_it_works_in(self):
+        for ci in ("on:\n  push:\n    paths:\n      - 'api/**'\n", "jobs:\n  t:\n    defaults:\n      run:\n        working-directory: ./api\n",
+                   "      - run: cd api && pytest\n", "          context: api\n", "      - name: Test\n        run: |\n          set -e\n          (cd ./api/ && make)\n",
+                   "    paths: [docs/**, api/src/**]\n", "    paths:\n    - api\n"):
+            with self.subTest(ci=ci):
+                self.write(".github/workflows/deploy.yml", ci)
+                self.build()
+                self.assertEqual({r["id"]: self.deploys(r["id"]) for r in self.data["repos"]},
+                                 {"api": {"GitHub Actions": "../.github/workflows/deploy.yml"}, "docker": {}, "orders": {}, "ui": {}})
+
+    def test_root_ci_that_works_in_no_unit_says_nothing(self):
+        for ci in ("name: api tests\n", "      - uses: docker/setup-buildx-action@v3\n", "    paths-ignore:\n      - 'api/**'\n      - 'ui/**'\n",
+                   "    paths-ignore: ['api/**']\n", "    paths:\n      - '!api/**'\n", "      # - run: cd api\n", "      - run: make # cd api\n", "    if: startsWith(github.head_ref, 'api/')\n", "          key: api/${{ hashFiles('x') }}\n",
+                   "      - run: docker build -t api/web:1 .\n", "      - run: \"echo 'fix: api/ moved'\"\n", "      - run: abcd api\n", "      - run: curl https://example.com/api/x\n",
+                   "      - run: cd api-docs && ls my-api/ ./api.txt\n", "    branches:\n    - api/**\n", "    script:\n    - cd api\n"):
+            with self.subTest(ci=ci):
+                self.write(".github/workflows/ci.yml", ci)
+                self.build()
+                self.assertEqual([r["deploy"] for r in self.data["repos"]], [[], [], [], []])
+
+    def test_a_yaml_workflow_and_gitlab(self):
+        self.write(".github/workflows/ci.yaml", "on:\n  push:\n    paths: [api/**]\n")
+        self.write(".gitlab-ci.yml", "test:\n  rules:\n    - changes:\n        paths: [ui/**]\n")
+        self.build()
+
+        self.assertEqual((self.deploys("api"), self.deploys("ui")), ({"GitHub Actions": "../.github/workflows/ci.yaml"}, {"GitLab CI": "../.gitlab-ci.yml"}))
 
 
 class ConfigUrlTest(Workspace):

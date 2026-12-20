@@ -18,7 +18,8 @@ repository (a monorepo), every top-level folder with a build file (pom.xml, pack
 What it reads: dependency files (requirements with their -r includes, pyproject, package.json,
 pom.xml, Gradle), code (.py .java .kt .ts .js …), Spring config (application*.yml / .properties,
 bootstrap.yml), Dockerfiles, compose files, Kubernetes manifests, CI files and .env.example files.
-It never opens .env files or anything under a secrets/ folder, keeps only the *names* of
+A monorepo's root compose, .env.example, GitHub Actions and GitLab CI files count for the units
+they name. It never opens .env files or anything under a secrets/ folder, keeps only the *names* of
 environment variables (of a URL in a value, only the service it points at), and masks credentials
 in the evidence lines it shows.
 
@@ -260,6 +261,18 @@ def _may_read(path, repo_path=None):
     return "secrets" not in folders and not (re.search(r"\.env\b", name) and not re.search(r"example|sample", name))
 
 
+def _root_files():
+    """A monorepo's own compose, env example, GitHub Actions and GitLab CI files: they sit beside the units, in none of them."""
+    if not is_monorepo():
+        return []
+    names = os.listdir(CODE_ROOT)
+    try:
+        names += [".github/workflows/" + n for n in os.listdir(os.path.join(CODE_ROOT, ".github", "workflows")) if n.endswith((".yml", ".yaml"))]
+    except OSError:
+        pass  # no GitHub workflows
+    return sorted(n for n in names if (COMPOSE_RE.match(n) or ENV_EXAMPLE_RE.match(n) or n == ".gitlab-ci.yml" or n.startswith(".github/")) and _may_read(os.path.join(CODE_ROOT, n)))
+
+
 INCLUDE_RE = re.compile(r"\s*(?:-r\s*|--requirement[=\s]\s*)(?:\"([^\"]+)\"|'([^']+)'|([^\s\"']\S*))")
 # a requirement in a file that is only known by its folder, which can hold prose too
 REQUIREMENT_RE = re.compile(r"([A-Za-z0-9][\w.\-]*) ?(?:\[[^\]]*\] ?)?(?:" + "|".join((
@@ -470,6 +483,7 @@ def _yaml(text):
 
 
 ENV_KEY = re.compile(r"[A-Za-z_][\w.-]*")
+HOST_ENV = re.compile(r"(?:HOST(?:NAME)?|ADDR(?:ESS)?|SERVER|BROKER|URL|URI|ENDPOINT|NODE)S?$", re.I)
 
 
 def _plain(value):
@@ -492,6 +506,18 @@ def _url_hosts(name, value):
         if not inner or not NO_CALL.search(inner.group(1)):
             hosts[m.group(1)] = True
     return list(hosts)
+
+
+def _needed_hosts(env, value):
+    """Every name a config value uses as a host, whatever the scheme."""
+    value = _plain(value)
+    parts = [p for urls in re.findall(r"://([^\s/'\"]+)", value) for p in urls.split(",")]
+    hosts = {m.group(1) for m in (re.fullmatch(r"([\w.-]+)(?::\d+)?", p) for p in parts) if m}
+    for part in re.split(r"[,;\s]+", value):  # a URL never matches here: it has a slash
+        m = re.fullmatch(r"([\w.-]+)(:\d+)?", part)
+        if m and (m.group(2) or HOST_ENV.search(env)):  # a bare word is a host only in a setting named like one
+            hosts.add(m.group(1))
+    return hosts
 
 
 def _example_env(path):
@@ -592,6 +618,52 @@ def _manifest_links(text, unit, units):
         start += doc.count("\n")
 
 
+def _ci_works_in(flat, unit):
+    """Whether a CI file names a unit's folder in paths:, working-directory: or a build context:, or a run: step changes to it."""
+    folder = rf"(?:\./)?{re.escape(unit)}(?=[/'\"\s;&|)]|$)"
+    return any(re.match(folder, value) if _setting(path) in ("paths", "working-directory", "context") else
+               _setting(path) == "run" and re.search(rf"(?:^|[;&|(])\s*cd\s+['\"]?{folder}", value) for path, (value, _) in flat.items())
+
+
+def _scan_root(units):
+    """What a monorepo's root files say, per unit, plus the env example entries (a unit gets one only if it uses the name)."""
+    files = {rel: os.path.join(CODE_ROOT, rel) for rel in _root_files()}
+    found = {u: {"envs": [], "used": set(), "links": [], "images": {}, "deploy": [], "services": []} for u in units}
+    built = {}  # compose service name: the units it builds
+    for rel, path in files.items():
+        if not COMPOSE_RE.match(rel):
+            continue
+        services = _compose(path, units)
+        hosts = _hosts(services)
+        for name, s in services.items():
+            if s["build"]:
+                built.setdefault(name, set()).add(s["unit"])
+            if not s["unit"]:
+                continue
+            u = found[s["unit"]]
+            u["deploy"].append(("Docker Compose", "../" + rel))
+            needs = set(s["needs"])
+            for env, value, i in s["env"]:
+                u["envs"].append((env, "../" + rel, i))
+                u["used"].update([env], re.findall(r"\$\{?([A-Za-z_]\w*)", value))
+                needs |= _needed_hosts(env, value)
+            u["links"] += [("env", to, "../" + rel, i, f"env {env}") for env, to, i in _compose_links(s, hosts)]
+            for image, i in (hosts[h]["image"] for h in sorted(needs) if h in hosts and _is_infra(hosts[h])):
+                u["images"].setdefault(image, ("../" + rel, i, ""))
+    for name, of in built.items():
+        if len(of) == 1 and None not in of:
+            found[of.pop()]["services"].append(name)
+    for rel, path in files.items():
+        if rel.startswith("."):
+            flat = {} if ENV_EXAMPLE_RE.match(rel) else _yaml(_read(path))
+            for u in units:
+                if _ci_works_in(flat, u):
+                    found[u]["deploy"].append(("GitLab CI" if rel == ".gitlab-ci.yml" else "GitHub Actions", "../" + rel))
+    examples = [(env, host, "../" + rel, i) for rel, path in files.items() if ENV_EXAMPLE_RE.match(rel)
+                for env, value, i in _example_env(path) for host in _url_hosts(env, value)]
+    return {u: {**f, "examples": examples} for u, f in found.items()}
+
+
 ENV_NAME_RES = [re.compile(r"os\.(?:environ\.get|getenv|environ\[)\(?\s*['\"]([A-Z][A-Z0-9_]+)"),
                 re.compile(r"process\.env\.([A-Z][A-Z0-9_]+)"), re.compile(r"process\.env\[['\"]([A-Z][A-Z0-9_]+)"),
                 re.compile(r"import\.meta\.env\.([A-Z][A-Z0-9_]+)"), re.compile(r"System\.getenv\(\s*\"([A-Z][A-Z0-9_]+)"),
@@ -632,7 +704,8 @@ def _framework(top, main_lang, deps, root_npm):
     return main, None
 
 
-def scan_repo(name):
+def scan_repo(name, root=None):
+    """One unit's profile; root: what the monorepo's root files say about it (_scan_root)."""
     path = os.path.join(CODE_ROOT, name)
     files = list(_walk(path))
     units = set(repo_dirs()) | {name}
@@ -780,6 +853,14 @@ def scan_repo(name):
         elif re.match(r"nginx.*\.conf$|.*\.nginx$", f) or (f.endswith(".conf") and "nginx" in rel):
             deploy.append(("nginx", rel))
 
+    if root:
+        for env, rel, i in root["envs"]:
+            if re.fullmatch(r"[A-Z][A-Z0-9_]{2,}", env):
+                envs.setdefault(env, (rel, i, env))
+        for image, where in root["images"].items():
+            images.setdefault(image, where)
+        settings += root["links"] + [("env", host, rel, i, f"env {env}") for env, host, rel, i in root["examples"] if env in envs or env in root["used"]]
+        deploy += root["deploy"]
     links += dict.fromkeys(settings)  # several services can share one setting
 
     # ---- profile ----
@@ -880,7 +961,7 @@ def scan_repo(name):
     return {"id": name, "name": name, "kind": kind, "framework": fw[0] if fw else None, "language": main_lang,
             "languages": languages, "notable": notable, "components": components, "entrypoints": entrypoints[:8],
             "deploy": dep_kinds, "http": http_lib, "outbound": outbound, "env_count": len(envs),
-            "files": sum(l["files"] for l in langs.values()), "aliases": sorted(aliases),
+            "files": sum(l["files"] for l in langs.values()), "aliases": sorted(aliases), "services": sorted(root["services"]) if root else [],
             "links": [{"via": v, "target": t, "file": rel, "line": i, "text": mask(txt)} for v, t, rel, i, txt in links],
             "registry_client": {"file": eureka[1][0], "line": eureka[1][1], "text": mask(eureka[1][2])} if eureka else None}
 
@@ -934,12 +1015,14 @@ def _match_repo(tokens, repos, self_id):
 def build():
     t0 = time.time()
     names = repo_dirs()
-    repos = [scan_repo(n) for n in names]
+    root = _scan_root(names)
+    repos = [scan_repo(n, root[n]) for n in names]
     ids = [r["id"] for r in repos]
     by_alias = {_key(i): i for i in reversed(ids)}
-    for r in repos:
-        for a in r["aliases"]:
-            by_alias.setdefault(_key(a), r["id"])
+    for source in ("aliases", "services"):  # a root compose service's name counts only where no unit has it
+        for r in repos:
+            for a in r[source]:
+                by_alias.setdefault(_key(a), r["id"])
     for r in repos:  # a host from a config value is private unless it is a service here
         r["links"] = [l for l in r["links"] if l["via"] != "env" or _key(l["target"]) in by_alias]
     registry = next((r["id"] for r in repos if r["kind"] == "registry" and (r["framework"] or "").startswith("Eureka")), None)
@@ -1011,7 +1094,7 @@ def fingerprint():
             h.update(str(os.path.getmtime(os.path.join(HERE, mod))).encode())
         except OSError:
             pass  # an installed package may not ship the module; its absence is part of the fingerprint
-    paths = []
+    paths = [os.path.join(CODE_ROOT, rel) for rel in _root_files()]
     for name in repo_dirs():
         files = list(_walk(os.path.join(CODE_ROOT, name)))
         paths += [full for full, _ in files] + list(_requirement_files(os.path.join(CODE_ROOT, name), files))  # an include may sit outside the unit
@@ -1067,6 +1150,9 @@ def resolve(data, q):
     nds = [n for n in data["nodes"] if k in _key(n["label"]) or k in _key(n["id"])]
     if len(reps) + len(nds) == 1:
         return ("repo", reps[0]) if reps else ("node", nds[0])
+    for r in data["repos"]:  # a root compose service's name comes last: a component, an application or an outside service may share it
+        if any(_key(a) == k for a in r.get("services", [])):
+            return "repo", r
     return None, [r["id"] for r in reps] + [n["label"] for n in nds]
 
 
