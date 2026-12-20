@@ -9,6 +9,10 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 - `aiset run` reads numbered acceptance criteria from an issue with the full `extract_ac`: `AC-<n>:` lines, an "Acceptance criteria" section, or `- [ ]` task lists, in that order; code fences and HTML comments are skipped (#114).
 
+### Fixed
+
+- Architecture view: the `*.txt` files under `requirements/` are read, and `-r` includes are followed. A constraints file installs nothing: `-c` is not followed, a file or folder under `requirements/` with "constraint" in its name is skipped, and a `requirements-constraints.txt` is no longer read either (#30).
+
 ## [0.3.2] - 2026-12-04
 
 ### Added

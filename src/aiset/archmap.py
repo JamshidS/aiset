@@ -15,11 +15,11 @@ Static and evidence-based: every fact carries the file and line it came from.
 Units: the git repositories directly under the workspace or, when the workspace is itself one git
 repository (a monorepo), every top-level folder with a build file (pom.xml, package.json, …).
 
-What it reads: dependency files (requirements, pyproject, package.json, pom.xml, Gradle), code
-(.py .java .kt .ts .js …), Spring config (application*.yml / .properties, bootstrap.yml),
-Dockerfiles, compose files, CI files and .env.example files. It never opens .env files or anything
-under a secrets/ folder, keeps only the *names* of environment variables, and masks credentials
-in the evidence lines it shows.
+What it reads: dependency files (requirements with their -r includes, pyproject, package.json,
+pom.xml, Gradle), code (.py .java .kt .ts .js …), Spring config (application*.yml / .properties,
+bootstrap.yml), Dockerfiles, compose files, CI files and .env.example files. It never opens .env
+files or anything under a secrets/ folder, keeps only the *names* of environment variables, and
+masks credentials in the evidence lines it shows.
 
 Confidence of a component: "declared" (only a dependency), "used" (the code uses it),
 "wired" (also configured: an env var, a property, a compose service, a connection URL).
@@ -35,7 +35,7 @@ import time
 if __name__ == "__main__" and not __package__:  # run as a file: python src/aiset/archmap.py
     sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.realpath(__file__))))
     __package__ = "aiset"
-from .workspace import CODE_ROOT, GRAPHS, norm  # noqa: E402
+from .workspace import CODE_ROOT, GRAPHS, norm, relative  # noqa: E402
 
 HERE = os.path.dirname(os.path.realpath(__file__))
 
@@ -195,7 +195,7 @@ def _read(path):
     try:
         if os.path.getsize(path) > MAX_FILE:
             return ""
-        with open(path, encoding="utf-8", errors="replace") as f:
+        with open(path, encoding="utf-8-sig", errors="replace") as f:
             return f.read()
     except OSError:
         return ""
@@ -241,15 +241,64 @@ def _walk(repo_path):
             yield os.path.join(root, f), f
 
 
+def _may_read(path, repo_path=None):
+    """A file inside the code root (or the unit) with symlinks resolved, that is no real .env file and not under secrets/."""
+    try:
+        real = os.path.realpath(path)
+    except ValueError:  # a NUL byte in an include
+        return False
+    rel = relative(real, os.path.realpath(CODE_ROOT)) or repo_path and relative(real, os.path.realpath(repo_path))
+    if not rel or not os.path.isfile(real):
+        return False
+    *folders, name = rel.split("/")
+    return "secrets" not in folders and not (re.search(r"\.env\b", name) and not re.search(r"example|sample", name))
+
+
+INCLUDE_RE = re.compile(r"\s*(?:-r\s*|--requirement[=\s]\s*)(?:\"([^\"]+)\"|'([^']+)'|([^\s\"']\S*))")
+# a requirement in a file that is only known by its folder, which can hold prose too
+REQUIREMENT_RE = re.compile(r"([A-Za-z0-9][\w.\-]*) ?(?:\[[^\]]*\] ?)?(?:" + "|".join((
+    r"$|#|\\$|--[a-z]|-C", r"\(? ?(?:[<>]|[=!~]=)", r"@ ?\S*[:/]", r"= ?[\d*]",  # the last: conda's redis=5.0=py_0
+    r";[( ]*(?:['\"]|(?:os|sys|platform|python|implementation)[._]\w|extra ?[=!]=)",
+)) + ")")
+
+
+def _requirement_files(repo_path, files):
+    """{path: strict} of a unit's requirements*.txt, the *.txt under a requirements/ folder, and the files these include with -r.
+
+    strict: only the folder says that it lists requirements. A constraints file (-c) pins versions but installs nothing:
+    -c is not followed, and a file named as constraints is read only through -r."""
+    todo = []
+    for path, f in files:
+        if f.endswith(".txt"):
+            *folders, _ = parts = os.path.relpath(path, repo_path).split(os.sep)
+            in_folder = "requirements" in folders
+            named = "/".join(parts[parts.index("requirements") + 1:]) if in_folder else f
+            if "constraint" not in named.lower() and (f.startswith("requirements") or in_folder and _may_read(path, repo_path)):
+                todo.append((path, not f.startswith("requirements")))
+    out = {}
+    for path, strict in todo:  # grows while it runs
+        real = os.path.realpath(path)
+        if real in out:
+            out[real] = out[real][0], out[real][1] and strict
+            continue
+        out[real] = path, strict
+        for m in filter(None, map(INCLUDE_RE.match, _read(path).splitlines())):
+            included = os.path.join(os.path.dirname(path), m.group(1) or m.group(2) or m.group(3))
+            if _may_read(included, repo_path):
+                todo.append((included, False))
+    return dict(out.values())
+
+
 def _deps(repo_path, files):
     """Python, npm, JVM and Go dependency names, each with where it was declared."""
     py, npm, jvm, go = {}, {}, {}, {}
-    for path, f in files:
+    requirements, walked = _requirement_files(repo_path, files), {path for path, _ in files}
+    for path, f in files + [(path, "") for path in requirements if path not in walked]:
         rel = os.path.relpath(path, repo_path).replace(os.sep, "/")
-        if re.match(r"requirements.*\.txt$", f):
+        if path in requirements:
             for i, line in enumerate(_read(path).splitlines(), 1):
                 m = re.match(r"\s*([A-Za-z0-9_.\-\[\]]+)", line)
-                if m and not line.lstrip().startswith(("#", "-")):
+                if m and not line.lstrip().startswith(("#", "-")) and not (requirements[path] and not REQUIREMENT_RE.match(" ".join(line.split()))):
                     py.setdefault(re.sub(r"\[.*\]", "", m.group(1)).lower().replace("_", "-"), (rel, i, line.strip()))
         elif f in ("pyproject.toml", "environment.yml", "Pipfile"):
             for i, line in enumerate(_read(path).splitlines(), 1):
@@ -477,6 +526,7 @@ def scan_repo(name):
                     entry.append((rel, 0, f"npm run {k}: {scripts[k]}"))
         elif re.match(r"nginx.*\.conf$|.*\.nginx$", f) or (f.endswith(".conf") and "nginx" in rel):
             deploy.append(("nginx", rel))
+
 
     # ---- profile ----
     fw = next(((label, kind) for key, label, kind in FRAMEWORKS_NPM if key in npm), None) or \
@@ -706,13 +756,16 @@ def fingerprint():
             h.update(str(os.path.getmtime(os.path.join(HERE, mod))).encode())
         except OSError:
             pass  # an installed package may not ship the module; its absence is part of the fingerprint
+    paths = []
     for name in repo_dirs():
-        for full, _ in _walk(os.path.join(CODE_ROOT, name)):
-            try:
-                st = os.stat(full)
-            except OSError:
-                continue
-            h.update(f"{full}\0{st.st_mtime_ns}\0{st.st_size}\n".encode())
+        files = list(_walk(os.path.join(CODE_ROOT, name)))
+        paths += [full for full, _ in files] + list(_requirement_files(os.path.join(CODE_ROOT, name), files))  # an include may sit outside the unit
+    for full in paths:
+        try:
+            st = os.stat(full)
+        except OSError:
+            continue
+        h.update(f"{full}\0{st.st_mtime_ns}\0{st.st_size}\n".encode())
     return h.hexdigest()
 
 
