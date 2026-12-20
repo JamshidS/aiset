@@ -11,7 +11,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ### Changed
 
-- The office and the Brain share one parsed copy of each transcript, skip other workspaces' project folders before checking their files' times and subagents, and drop transcripts that are older than both time windows (#33).
+- The office and the Brain share one parsed copy of each transcript. Project folders of other workspaces are skipped before their file times and subagents are read. Transcripts older than both time windows are dropped from memory; a session stays while one of its subagents is newer (#33).
 
 ### Fixed
 

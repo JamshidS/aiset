@@ -865,6 +865,7 @@ class Office:
     @history.setter
     def history(self, other):
         # both offices read the same files: share one cache, so each file is parsed once
+        # link once, before either office scans: a Transcript parsed earlier stays outside the shared cache
         self._history = other
         if other is not None:
             other.sharing.append(self)
@@ -890,9 +891,9 @@ class Office:
             except OSError:
                 continue
             newest = max([mtime] + [m for _, m in subs])
-            if now - newest > longest:
-                # outside every sharing office's window: let it go, so the cache doesn't only grow
-                for p in [path] + [s for s, _ in subs]:
+            # outside every sharing office's window: let it go, so the cache doesn't only grow
+            for p, m in [(path, newest)] + subs:
+                if now - m > longest:
                     self.cache.pop(p, None)
                     for o in self.sharing:
                         o.transcripts.pop(p, None)

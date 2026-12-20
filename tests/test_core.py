@@ -381,6 +381,35 @@ class TranscriptRefreshTest(unittest.TestCase):
         self.assertEqual([e["text"] for e in transcript.events], ["reply n1"])
         self.assertEqual(dict(transcript.files), {})
 
+    def test_rewrite_ending_inside_an_unfinished_last_line_is_read_again(self):
+        self.write(assistant("m1", 10) + assistant("m2", 20) + assistant("m3", 30)[:-1], "w")
+        transcript = self.transcript()
+        offset, size = transcript.offset, transcript.size
+        self.assertLess(offset, size)
+
+        # one different line that ends past what was parsed but before the old end of the file
+        pad = offset + 10 - len(assistant("n1", 7, [{"type": "text", "text": ""}]).encode("utf-8"))
+        self.write(assistant("n1", 7, [{"type": "text", "text": "x" * pad}]), "w")
+        self.assertTrue(offset < os.path.getsize(self.path) < size)
+        transcript.refresh()
+
+        self.assertEqual(vars(transcript), vars(self.transcript()))
+        self.assertEqual(transcript.totals["output"], 7)
+
+    def test_subagent_rewritten_shorter_keeps_its_meta(self):
+        meta = {"agentType": "reviewer", "description": "Review the diff", "toolUseId": "toolu_1"}
+        self.write(assistant("m1", 10) + assistant("m2", 20), "w")
+        transcript = Transcript(self.path, "sub", "synthetic-project", meta)
+        transcript.refresh()
+
+        self.write(assistant("n1", 7), "w")
+        transcript.refresh()
+
+        fresh = Transcript(self.path, "sub", "synthetic-project", meta)
+        fresh.refresh()
+        self.assertEqual(vars(transcript), vars(fresh))
+        self.assertEqual((transcript.agent_type, transcript.title), ("reviewer", "Review the diff"))
+
     def test_missing_file_is_ignored(self):
         transcript = Transcript(self.path, "main", "synthetic-project")
         transcript.refresh()
@@ -453,6 +482,7 @@ class OfficeScanTest(unittest.TestCase):
     def test_scan_evicts_only_what_every_sharing_window_has_left(self):
         office, brain = self.offices(hours=1, days=2)
         live = self.session("ws", "live", 60)
+        aged_sub = self.sub(live, "agent-old", 86400)  # a finished subagent of a session still running
         older = self.session("ws", "older", 86400)  # inside the two-day window only
         gone = self.session("ws", "gone", 86400)
         gone_sub = self.sub(gone, "agent-g", 86400)
@@ -461,13 +491,16 @@ class OfficeScanTest(unittest.TestCase):
         office.scan()
         brain.scan()
         kept_older, kept_busy, old_gone = brain.transcripts[older], brain.transcripts[busy], brain.transcripts[gone]
+        old_aged_sub = brain.transcripts[aged_sub]
 
         self.age(gone, 3 * 86400)
         self.age(gone_sub, 3 * 86400)
+        self.age(aged_sub, 3 * 86400)
         shown = [t.path for t in office.scan()]  # the shorter window scans first
         for o in (office, brain):
             self.assertNotIn(gone, o.transcripts)
             self.assertNotIn(gone_sub, o.transcripts)
+            self.assertNotIn(aged_sub, o.transcripts)
         self.assertIs(brain.transcripts.get(older), kept_older)
         self.assertIs(brain.transcripts.get(busy), kept_busy)
         self.assertNotIn(older, office.transcripts)
@@ -480,9 +513,11 @@ class OfficeScanTest(unittest.TestCase):
         self.assertIs(brain.transcripts.get(busy), kept_busy)
 
         # an evicted transcript that comes back is read again from the start
-        with open(gone, "a", encoding="utf-8", newline="\n") as f:
-            f.write(assistant("again", 5))
+        for path in (gone, aged_sub):
+            with open(path, "a", encoding="utf-8", newline="\n") as f:
+                f.write(assistant("again", 5))
         office.scan()
+        self.assertIsNot(office.transcripts[aged_sub], old_aged_sub)
         again = office.transcripts[gone]
         self.assertIsNot(again, old_gone)
         fresh = Transcript(gone, "main", "ws")
