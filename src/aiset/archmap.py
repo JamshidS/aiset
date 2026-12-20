@@ -389,12 +389,37 @@ ANY_CODE = re.compile("|".join(f"(?:{p})" for d in DETECTORS for p in d["code"])
 SPRING_CONF = re.compile(r"^(?:application|bootstrap)(?:-[\w.-]+)?\.(ya?ml|properties)$")
 
 
+STACKS = {"npm": (FRAMEWORKS_NPM, r"package\.json"), "jvm": (FRAMEWORKS_JVM, r"pom\.xml|build\.gradle(\.kts)?"),
+          "py": (FRAMEWORKS_PY, r"requirements.*\.txt|requirements|pyproject\.toml|environment\.yml|Pipfile|setup\.py"), "go": (FRAMEWORKS_GO, r"go\.mod")}
+STACK_OF = {"JavaScript": "npm", "TypeScript": "npm", "Java": "jvm", "Kotlin": "jvm", "Scala": "jvm", "Python": "py", "Go": "go",
+            "SQL": None, "Shell": None, None: None}
+
+
+def _framework(top, main_lang, deps, root_npm):
+    """(the main language's stack, (framework, kind) or None): the unit's root manifests first, then its main language. top: names in the unit's root; root_npm: the dependencies of its package.json, without the development ones.
+
+    A package.json in a subfolder names the framework only of a unit written in JavaScript or TypeScript."""
+    main = STACK_OF.get(main_lang, "other")
+    declared = [s for s, (_, manifest) in STACKS.items() if any(re.fullmatch(manifest, f) for f in top)]
+    server = next(((label, kind) for key, label, kind in FRAMEWORKS_NPM if key in deps["npm"] and "/" not in deps["npm"][key][0] and (kind == "frontend" or key in root_npm)), None)
+    if main in (None, "npm") and server and server[1] != "frontend":  # a server's own package.json says more than that of a web app below it
+        return main, server
+    tries = [(main, False)] if main in declared else []
+    tries += [(s, s == "npm") for s in declared]
+    tries += [(s, False) for s in (STACKS if main in (None, "npm") else [main] if main in STACKS else [])]
+    for s, at_root in tries:
+        for key, label, kind in STACKS[s][0]:
+            if key in deps[s] and not (at_root and "/" in deps[s][key][0]):
+                return main, (label, kind)
+    return main, None
+
+
 def scan_repo(name):
     path = os.path.join(CODE_ROOT, name)
     files = list(_walk(path))
     py, npm, jvm, go = _deps(path, files)
     langs, envs, code_hits, entry, deploy, images, clients, props = {}, {}, {}, [], [], {}, {}, []
-    links, aliases, role = [], {name}, None  # links: (kind, target name, rel, line, text)
+    links, aliases, role, root_npm = [], {name}, None, {}  # links: (kind, target name, rel, line, text)
     detectors = [(d, [re.compile(p, re.M) for p in d["code"]]) for d in DETECTORS]
     has_dags = False
     for full, f in files:
@@ -518,6 +543,8 @@ def scan_repo(name):
                 p = json.loads(_read(full))
             except ValueError:
                 p = {}
+            if rel == "package.json":
+                root_npm = p.get("dependencies") or {}
             if p.get("name") and rel == "package.json":
                 aliases.add(str(p["name"]).split("/")[-1])
             scripts = p.get("scripts", {}) or {}
@@ -529,16 +556,13 @@ def scan_repo(name):
 
 
     # ---- profile ----
-    fw = next(((label, kind) for key, label, kind in FRAMEWORKS_NPM if key in npm), None) or \
-         next(((label, kind) for key, label, kind in FRAMEWORKS_JVM if key in jvm), None) or \
-         next(((label, kind) for key, label, kind in FRAMEWORKS_PY if key in py), None) or \
-         next(((label, kind) for key, label, kind in FRAMEWORKS_GO if key in go), None)
-    if role:  # @EnableZuulProxy / @EnableEurekaServer say more than the starters
-        fw = role
     total = sum(l["bytes"] for l in langs.values()) or 1
     languages = sorted(({**l, "share": round(l["bytes"] / total, 3)} for l in langs.values() if l["lang"] not in ("SQL", "Shell") or len(langs) == 1),
                        key=lambda l: -l["bytes"])
     main_lang = languages[0]["lang"] if languages else None
+    stack, fw = _framework({os.path.relpath(full, path).split(os.sep)[0] for full, _ in files}, main_lang, {"npm": npm, "jvm": jvm, "py": py, "go": go}, root_npm)
+    if role:  # @EnableZuulProxy / @EnableEurekaServer say more than the starters
+        fw = role
     prop_lines = [(f"{k}={v}", k, v, rel, i) for k, v, rel, i in props]
     components = []
     for d in DETECTORS:
@@ -581,7 +605,7 @@ def scan_repo(name):
     if kind is None:
         if "celery" in comp_ids:
             kind = "worker"
-        elif npm and not py and not jvm:
+        elif npm and not py and not jvm and stack in (None, "npm"):
             kind = "service"  # a Node process without a web framework: a consumer, a worker, a socket server
         elif any(d[0] == "Docker image" for d in deploy) and languages:
             kind = "service"
@@ -599,11 +623,13 @@ def scan_repo(name):
     outbound = []
     http_lib = sorted((HTTP_LIBS_PY & set(py)) | (HTTP_LIBS_NPM & set(npm)) | (HTTP_LIBS_JVM & set(jvm)))
     own = _tokens(name) - GENERIC
+    browser = any(key in npm for key, _, k in FRAMEWORKS_NPM if k == "frontend")
     for cname, (rel, i, line) in clients.items():
         toks = _tokens(cname) - {"client", "api", "gateway", "integration", "service", "proxy"}
         if not toks or toks & INFRA_WORDS or cname.startswith(("Base", "Abstract", "Mock", "Fake")) or (toks - {t for t in toks if re.fullmatch(r"v\d+", t)}) <= own:
             continue
-        outbound.append({"name": cname, "via": "client class", "file": rel, "line": i, "tokens": sorted(toks)})
+        script = STACK_OF.get(CODE_EXT[os.path.splitext(rel)[1].lower()]) == "npm"
+        outbound.append({"name": cname, "via": "api wrapper" if browser and script else "client class", "file": rel, "line": i, "tokens": sorted(toks)})
     for k, (rel, i, _) in envs.items():
         if URL_ENV.search(k) and not INFRA_ENV.search(k) and not any(any(re.search(p, k) for p in d["env"]) for d in DETECTORS):
             outbound.append({"name": k, "via": "env", "file": rel, "line": i, "tokens": sorted(_tokens(k) - GENERIC - {"vite", "react", "next", "public", "url"})})
@@ -724,8 +750,8 @@ def build():
             if to and to not in exact:
                 t = targets.setdefault(to, {"names": [], "evidence": []})
                 t["names"].append(o["name"])
-                t["evidence"].append({"type": "code" if o["via"] == "client class" else "config", "file": o["file"], "line": o["line"], "text": o["name"]})
-            elif not to and o["via"] == "client class" and o["tokens"] and r["kind"] != "frontend":  # a frontend's API wrappers aren't outside services
+                t["evidence"].append({"type": "config" if o["via"] == "env" else "code", "file": o["file"], "line": o["line"], "text": o["name"]})
+            elif not to and o["via"] == "client class" and o["tokens"] and r["kind"] != "frontend":  # a frontend's API wrappers aren't outside services, nor are those of a web app inside a backend
                 xid = "x:" + "-".join(o["tokens"])
                 nodes.setdefault(xid, {"id": xid, "label": " ".join(o["tokens"]).title() + " service", "kind": "external", "repos": []})["repos"].append(r["id"])
                 edges.append({"from": r["id"], "to": xid, "kind": "http", "label": "HTTP", "confidence": "inferred",

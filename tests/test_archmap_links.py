@@ -59,6 +59,83 @@ class Workspace(unittest.TestCase):
                          + [archmap.text(self.data, r["id"]) for r in self.data["repos"]])
 
 
+class KindTest(Workspace):
+    REACT = '{"dependencies": {"react": "18", "pg": "8"}}'
+
+    def label(self, files):
+        with tempfile.TemporaryDirectory() as root:
+            self.root = root
+            for path, text in files.items():
+                self.write("svc/" + path, text)
+            with patch.object(archmap, "CODE_ROOT", root):
+                r = archmap.scan_repo("svc")
+        return r["kind"], r["framework"], [c["id"] for c in r["components"]]
+
+    def test_a_nested_package_json_does_not_relabel_a_backend(self):
+        code = "x = 1\n" * 50
+        for name, files, expected in (
+                ("python", {"requirements.txt": "fastapi", "app.py": code}, ("api", "FastAPI")),
+                ("more script than python", {"requirements.txt": "fastapi", "web/big.ts": code}, ("api", "FastAPI")),
+                ("no code", {"requirements.txt": "fastapi"}, ("api", "FastAPI")),
+                ("both manifests at the root", {"requirements.txt": "fastapi", "app.py": code, "package.json": self.REACT}, ("api", "FastAPI")),
+                ("python service with a node server's manifest", {"requirements.txt": "fastapi", "app.py": code, "package.json": '{"dependencies": {"express": "4"}}'}, ("api", "FastAPI")),
+                ("java", {"pom.xml": "<artifactId>spring-boot-starter-web</artifactId>", "src/A.java": code}, ("api", "Spring Boot")),
+                ("kotlin with gradle", {"app/build.gradle.kts": 'implementation("io.ktor:ktor-server-core:2")', "app/A.kt": code}, ("api", "Ktor")),
+                ("scala", {"app/build.gradle": "implementation 'io.quarkus:quarkus-core:3'", "app/A.scala": code}, ("api", "Quarkus")),
+                ("more script than java", {"build.gradle": "implementation 'io.ktor:ktor-server-core:2'", "web/big.ts": code}, ("api", "Ktor")),
+                ("more script than python, pyproject", {"pyproject.toml": 'dependencies = ["flask"]', "web/big.ts": code}, ("api", "Flask")),
+                ("more script than python, requirements folder", {"requirements/base.txt": "flask", "web/big.ts": code}, ("api", "Flask")),
+                ("more script than python, setup.py", {"setup.py": "", "app/requirements.txt": "flask", "web/big.ts": code}, ("api", "Flask")),
+                ("go", {"go.mod": "require github.com/gin-gonic/gin v1", "main.go": code}, ("api", "Gin")),
+                ("go without a framework", {"go.mod": "module x", "main.go": code, "Dockerfile": ""}, ("service", None)),
+                ("go script", {"go.mod": "module x", "main.go": code}, ("scripts", None)),
+                ("python library", {"pyproject.toml": "", "lib.py": code}, ("library", None)),
+                ("no root manifest", {"server/requirements.txt": "flask", "server/app.py": code}, ("api", "Flask")),
+                ("root package.json for tooling", {"package.json": "{}", "server/requirements.txt": "flask", "server/app.py": code}, ("api", "Flask")),
+                ("ruby", {"Gemfile": "", "app.rb": code}, ("scripts", None))):
+            with self.subTest(name):
+                kind, framework, components = self.label({**files, "web/package.json": self.REACT, "web/a.ts": "let x\n"})
+                self.assertEqual((kind, framework), expected)
+                self.assertIn("postgres", components)  # nested dependencies still count
+
+    def test_a_nested_frontends_api_wrappers_are_not_outside_services(self):
+        self.repos("svc", "orders")
+        self.write("svc/app.py", "class BillingClient:\n    pass\n" + "x = 1\n" * 50)
+        self.write("svc/web/package.json", self.REACT)
+        self.write("svc/web/api.ts", "export class UserApi {}\nexport class OrdersApi {}\n")
+        self.repos("node")
+        self.write("node/package.json", '{"dependencies": {"express": "4"}}')
+        self.write("node/api.ts", "export class UserApi {}\n")
+        self.build()
+
+        self.assertEqual(self.links("inferred"), {("svc", "x:billing"), ("svc", "orders"), ("node", "x:user")})
+        self.assertEqual(next(e for e in self.data["edges"] if e["to"] == "orders")["evidence"][0]["type"], "code")
+
+    def test_javascript_units_keep_their_label(self):
+        code = "let x = 1\n" * 50
+        for name, files, expected in (
+                ("workspaces", {"package.json": '{"workspaces": ["packages/*"]}', "packages/ui/package.json": self.REACT, "packages/ui/a.ts": code}, ("frontend", "React")),
+                ("python beside it", {"package.json": self.REACT, "requirements.txt": "fastapi", "a.js": code, "b.py": "x = 1\n"}, ("frontend", "React")),
+                ("no root manifest", {"ui/package.json": self.REACT, "ui/a.js": code, "tools/requirements.txt": "flask", "tools/b.py": "x = 1\n"}, ("frontend", "React")),
+                ("python tooling at the root", {"requirements.txt": "mkdocs", "ui/package.json": self.REACT, "ui/a.js": code}, ("frontend", "React")),
+                ("server framework at the root", {"package.json": '{"dependencies": {"express": "4"}}', "a.js": "let x\n", "web/package.json": self.REACT, "web/a.ts": code}, ("api", "Express")),
+                ("server framework at the root, no code", {"package.json": '{"dependencies": {"express": "4"}}', "web/package.json": self.REACT}, ("api", "Express")),
+                ("server framework at the root for development", {"package.json": '{"devDependencies": {"express": "4"}}', "web/package.json": self.REACT, "web/a.ts": code}, ("frontend", "React")),
+                ("web app bundled for development", {"package.json": '{"dependencies": {"express": "4"}, "devDependencies": {"react": "18"}}', "a.js": code}, ("frontend", "React")),
+                ("web app and server in one manifest", {"package.json": '{"dependencies": {"express": "4", "react": "18"}}', "a.js": code}, ("frontend", "React")),
+                ("web app at the root, another below", {"package.json": self.REACT, "docs/package.json": '{"dependencies": {"next": "15"}}', "a.js": code}, ("frontend", "Next.js")),
+                ("server framework below", {"package.json": "{}", "web/package.json": self.REACT, "server/package.json": '{"dependencies": {"express": "4"}}', "a.js": code}, ("frontend", "React")),
+                ("no framework", {"package.json": '{"dependencies": {"pg": "8"}}', "a.js": code}, ("service", None)),
+                ("no code", {"package.json": self.REACT}, ("frontend", "React"))):
+            with self.subTest(name):
+                self.assertEqual(self.label(files)[:2], expected)
+
+    def test_a_root_frontend_with_more_python_keeps_its_label(self):
+        kind, framework, _ = self.label({"package.json": self.REACT, "a.ts": "let x\n", "scripts/b.py": "x = 1\n" * 50})
+
+        self.assertEqual((kind, framework), ("frontend", "React"))
+
+
 class RequirementsTest(Workspace):
     def setUp(self):
         super().setUp()
