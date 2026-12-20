@@ -164,6 +164,7 @@ body.v-iso #floor, body.v-classic #iso-wrap { display: none; }
 @keyframes pop { from { transform: scale(.94); opacity: .3; } to { transform: scale(1); opacity: 1; } }
 .bubble.iso-bubble.flash { animation: none; }
 .desk.s-off .bubble, .desk.s-idle .bubble { opacity: .5; }
+.desk.s-off .bubble { white-space: pre-wrap; }  /* the PM command, as stored */
 .plate { display: flex; align-items: center; gap: 8px; margin-top: 2px; }
 .plate .name { font-weight: 650; font-size: 14.5px; letter-spacing: -.01em; }
 .plate .role { color: var(--muted); font-size: 12px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0; }
