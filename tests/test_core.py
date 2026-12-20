@@ -492,6 +492,8 @@ class OfficeScanTest(unittest.TestCase):
         brain.scan()
         kept_older, kept_busy, old_gone = brain.transcripts[older], brain.transcripts[busy], brain.transcripts[gone]
         old_aged_sub = brain.transcripts[aged_sub]
+        office.scan()  # the shorter window keeps a subagent that is still inside the Brain's window
+        self.assertIs(brain.transcripts.get(aged_sub), old_aged_sub)
 
         self.age(gone, 3 * 86400)
         self.age(gone_sub, 3 * 86400)

@@ -15,7 +15,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ### Fixed
 
-- A transcript file rewritten shorter is read again from the start; before, the office stopped reading it and kept showing its old activity and tokens (#33).
+- A transcript file rewritten shorter is read again from the start; before, the office kept its old activity and tokens and missed the new lines (#33).
 
 ## [0.3.2] - 2026-12-04
 
