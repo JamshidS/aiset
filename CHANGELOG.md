@@ -9,8 +9,18 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 - `aiset run` reads numbered acceptance criteria from an issue with the full `extract_ac`: `AC-<n>:` lines, an "Acceptance criteria" section, or `- [ ]` task lists, in that order; code fences and HTML comments are skipped (#114).
 
+### Changed
+
+- The office and the Brain share one parsed copy of each transcript. Project folders of other workspaces are skipped before their file times and subagents are read. Transcripts older than both time windows are dropped from memory; a session stays while one of its subagents is newer (#33).
+
 ### Fixed
 
+- A transcript file rewritten shorter is read again from the start; before, the office kept its old activity and tokens and missed the new lines (#33).
+- Settings saves names, roles, duties, the team name and the PM command as you type them, without the whitespace around them, or refuses them and says which character or limit is the problem. Characters like `\` and `·` used to be removed, runs of spaces collapsed and long text cut, while the page said "Saved" (#25).
+- The office shows the PM command, and every page the team name, as stored. Quotes, backslashes, backticks and angle brackets used to be left out (#25).
+- Settings errors name the agent they are about (#25).
+- "Custom model id…" with an empty box no longer saves the agent as Default; the save is refused until you type an id or choose another model (#25).
+- Renaming an agent whose name contains `, the ` no longer leaves part of the old name in its file, and `{{...}}` in a name, role, duty or team name is plain text to `aiset-init` (#25).
 - Architecture view: a monorepo's root compose, `.env.example`, GitHub Actions and GitLab CI files are read. Each compose service counts for the folder it builds, so its links, infrastructure and Docker Compose deploy show up on that service (#30).
 - Architecture view: a URL in a compose file, a Kubernetes manifest or an `.env.example` links to the service its host names. Nothing else of the value is kept. Eureka, CORS, redirect and callback settings are not calls and give no link (#30).
 - Architecture view: Kubernetes hosts such as `orders.default.svc.cluster.local` are recognized as the service `orders` (#30).
