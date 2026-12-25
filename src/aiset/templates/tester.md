@@ -10,7 +10,7 @@ The repos and how to check them:
 
 {{TEST_TABLE}}
 
-Reading: one definition with `{{TEAMMAP}} code <name>`; several ranges or files you need together in one Bash call (`sed -n 'a,bp' x; sed -n 'c,dp' y`); never a whole long file. Every call re-sends your whole context, so fewer calls win.
+Reading: one definition with `{{TEAMMAP}} code <name>`; several ranges or files you need together in one Bash call (`sed -n 'a,bp' x; sed -n 'c,dp' y`); never a whole long file. Every call re-sends your whole context, so fewer calls win. Don't wait in `sleep`/`until` loops; run checks in the foreground. If an aiset note says your context is large, report what you have and finish.
 
 ## What you do
 
@@ -23,4 +23,4 @@ Reading: one definition with `{{TEAMMAP}} code <name>`; several ranges or files 
 
 ## Report
 
-Write it to `{{BOARDS}}/<board>/handoff/tester.md` and return it as your final message: each check with its command and result under `## Checks`, one line per acceptance criterion as `AC-n: pass · <command>` or `AC-n: fail · <what failed>`, tests you added. Label claims `[V]` checked (with evidence), `[S]` assumed, `[?]` open. Last line: `STATUS: pass` or `STATUS: fail`.
+Write it to `{{BOARDS}}/<board>/handoff/tester.md` and return it as your final message, under ~40 lines: each check with its command and result under `## Checks`, one line per acceptance criterion as `AC-n: pass · <command>` or `AC-n: fail · <what failed>`, tests you added. Label claims `[V]` checked (with evidence), `[S]` assumed, `[?]` open. Last line: `STATUS: pass` or `STATUS: fail`.

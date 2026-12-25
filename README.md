@@ -165,9 +165,11 @@ Services, databases and the calls between them, each backed by a file and line. 
 
 | Command | What it does |
 |---|---|
-| `aiset-init <folder> [--team NAME]` | Detect stacks, generate the roster, agents and brief stubs in `<folder>/.claude/`. Safe to re-run: keeps your names, adds new repos. |
+| `aiset-init <folder> [--team NAME]` | Detect stacks, generate the roster, agents and brief stubs in `<folder>/.claude/`. Engineers start on Sonnet, QA and the integration checker on Haiku. Safe to re-run: keeps your names and models, adds new repos (`--default-models` fills in missing models). |
 | `<team>-pm` | Start the PM in its workspace from anywhere. The office footer suggests this command when its launcher is on `PATH`. Extra arguments go to Claude Code, e.g. `shop-pm --model sonnet`. |
 | `aiset [--workspace FOLDER\|TEAM]` | Open the office. Without `--workspace`: the workspace you're in, else the team you set up most recently. |
+| `aiset skills` · `inventory` · `search` · `add` · `remove` | Which skills and connectors (MCP) each agent may use. The PM manages it per project, with the token cost in view, and asks you before installing anything. |
+| `aiset usage [--days N]` | Where the tokens went: cost by agent and model, the most expensive runs and tasks, and what to change. |
 | `aiset run <issue>` (preview) | Accepts `123`, `#123`, `owner/name#123` or a github.com issue URL. Work a GitHub issue with the team; opens a **draft** PR only after you approve at gate 2. The PR preview and body show the task's estimated API cost, tokens, runs and agents. `aiset run --help` for options; `python -m aiset.run <issue>` does the same if an older `aiset` on `PATH` opens the office instead. See the [user guide](docs/USER-GUIDE.md#work-a-github-issue-aiset-run-preview). |
 | `teammap relevant "<task>"` | Files, symbols, endpoints, brief sections and past episodes to read first. |
 | `teammap impact <path\|symbol\|Model> [METHOD]` | What a change can reach: consumers, models, importers, tests. Exact vs inferred. |

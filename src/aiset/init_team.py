@@ -211,6 +211,30 @@ ROLE = {"backend": ("Backend Engineer", "eng"), "frontend": ("Frontend Engineer"
 
 FIXED_IDS = ("pm", "tester", "integration-checker")  # members every roster has
 
+# The model each role starts on. Every tool call re-sends the agent's whole context, so the model's price per
+# token multiplies a long run; checks and reading go on the cheapest model, code on the everyday one. The PM
+# has none: it runs on the model its session starts with. Settings (or roster.json) changes any of them.
+DEFAULT_MODELS = {"tester": "haiku", "integration-checker": "haiku"}
+ENGINEER_MODEL = "sonnet"
+
+
+def default_model(member):
+    """The model a new roster member starts on, or None for the PM."""
+    if member["id"] == "pm":
+        return None
+    return DEFAULT_MODELS.get(member["id"], ENGINEER_MODEL)
+
+
+def add_default_models(roster):
+    """Give each member without a model its role's default; returns the names of those that got one."""
+    given = []
+    for m in roster["members"]:
+        model = default_model(m)
+        if model and not m.get("model"):
+            m["model"] = model
+            given.append(m["name"])
+    return given
+
 
 def unique_id(base, taken):
     """base, or base-2, base-3… when the roster already has that id (a service folder called pm, root…)."""
@@ -254,6 +278,7 @@ def build_roster(ws, team, repos, old, group="repo"):
             m = engineer(repo, free[i % len(free)] if free else repo["name"], COLORS[(len(roster["members"]) + i) % len(COLORS)], ids)
             # engineers go before QA so the office keeps its order
             at = next((k for k, x in enumerate(roster["members"]) if x["zone"] in ("qa", "infra") and m["zone"] == "eng"), len(roster["members"]))
+            m["model"] = default_model(m)
             roster["members"].insert(at, m)
             added.append(repo["name"])
         if team:
@@ -281,7 +306,9 @@ def build_roster(ws, team, repos, old, group="repo"):
         ]
         members += [m for m in engs if m["zone"] == "infra"]
         name = team or os.path.basename(os.path.abspath(ws))
-        return {"team": name, "pmCommand": "claude --agent pm", "group": "stack", "members": members}, [r["name"] for r in repos]
+        roster = {"team": name, "pmCommand": "claude --agent pm", "group": "stack", "members": members}
+        add_default_models(roster)
+        return roster, [r["name"] for r in repos]
     for i, repo in enumerate(order):
         if repo["kind"] != "infra":
             members.append(engineer(repo, NAMES[i % len(NAMES)], COLORS[i % len(COLORS)], set(FIXED_IDS) | {x["id"] for x in members}))
@@ -294,7 +321,9 @@ def build_roster(ws, team, repos, old, group="repo"):
     for i, repo in enumerate(r for r in order if r["kind"] == "infra"):
         members.append(engineer(repo, NAMES[(len(members) + i) % len(NAMES)], "#f97316", {x["id"] for x in members}))
     name = team or os.path.basename(os.path.abspath(ws))
-    return {"team": name, "pmCommand": "claude --agent pm", "members": members}, [r["name"] for r in repos]
+    roster = {"team": name, "pmCommand": "claude --agent pm", "members": members}
+    add_default_models(roster)
+    return roster, [r["name"] for r in repos]
 
 
 ROOT_SCOPE = " · outside the service folders, which have their own engineers"
@@ -357,15 +386,16 @@ def helpers_section(helpers):
 
 
 def nudge_hook(ws):
-    """Frontmatter for the PreToolUse hook that points greps and long reads at teammap (nudge.py)."""
+    """Frontmatter for the PreToolUse hook (nudge.py): blocks whole reads of big files, notes when the context
+    passes the budget, and points greps and long reads at teammap. It matches every tool, for the budget."""
     cmd = script_command("nudge") + f' "{fwd(os.path.abspath(ws))}"'
     quoted = "'" + cmd.replace("'", "''") + "'"  # YAML single quotes: a quote inside is doubled
-    return ("hooks:\n  PreToolUse:\n    - matcher: \"Grep|Read|Bash\"\n      hooks:\n        - type: command\n"
+    return ("hooks:\n  PreToolUse:\n    - matcher: \"*\"\n      hooks:\n        - type: command\n"
             f"          command: {quoted}\n          timeout: 10\n")
 
 
 def write_agents(ws, roster, repos, force):
-    from .sync_names import set_model, set_pinned
+    from .sync_names import set_kit, set_model, set_pinned
     team_dir = fwd(os.path.join(os.path.abspath(ws), ".claude", "team"))
     agents_dir = os.path.join(ws, ".claude", "agents")
     os.makedirs(agents_dir, exist_ok=True)
@@ -375,6 +405,7 @@ def write_agents(ws, roster, repos, force):
         "TEAM_NAME": roster["team"], "WS": fwd(os.path.abspath(ws)),
         "KNOWLEDGE": team_dir + "/knowledge", "BOARDS": team_dir + "/tasks", "EPISODES": team_dir + "/episodes",
         "TEAMMAP": script_command("teammap"),
+        "KIT": script_command("kit"),
         "HOOKS": nudge_hook(ws) if roster.get("nudge", True) else "",
         "REPO_LIST": "\n".join(f"- `{r['name']}` ({r['stack']})" + (f": {r['summary']}" if r["summary"] else "") for r in repos),
         "TEAM_TABLE": "\n".join(f"| `{m['id']}` | {m['name']} · {m['role']} | {', '.join(m.get('repos') or []) or m.get('duty', '')} |"
@@ -405,7 +436,7 @@ def write_agents(ws, roster, repos, force):
         if old and not any(mk in old for mk in (MARKER, *OLD_MARKERS)) and not force:
             kept.append(m["id"])
             continue
-        new = set_model(render(template, values), m.get("model"))  # the model chosen in Settings
+        new = set_kit(set_model(render(template, values), m.get("model")), m)  # model and skills from the roster
         if m["id"] == "pm":
             new = set_pinned(new, roster)
         if new != old:
@@ -442,6 +473,8 @@ def main():
     ap.add_argument("--group", choices=("repo", "stack"), help="one engineer per repo, or per stack (default: stack above 12 services)")
     ap.add_argument("--share", action="store_true", help="don't hide .claude/ from git in a monorepo")
     ap.add_argument("--no-launcher", action="store_true", help="don't write the <team>-pm command")
+    ap.add_argument("--default-models", action="store_true",
+                    help="give every member without a model its role's default (engineers sonnet, QA and integration checker haiku)")
     ap.add_argument("--no-nudge", action="store_true",
                     help="don't add the hook that points agents' greps at teammap (kept in roster.json as \"nudge\": false)")
     args = ap.parse_args()
@@ -463,6 +496,7 @@ def main():
     old_team = (old or {}).get("team")  # build_roster renames the old roster in place
     roster, added = build_roster(ws, args.team, repos, old, group)
     rescoped = scope_root_owner(roster, repos) if is_monorepo(ws) else []
+    defaulted = add_default_models(roster) if args.default_models else []
     if args.no_nudge:
         roster["nudge"] = False
     hidden = False
@@ -488,6 +522,11 @@ def main():
         owner = next((m["name"] for m in roster["members"] if r["name"] in (m.get("repos") or [])), "-")
         print(f"  {r['name']:30} {r['stack']:32} → {owner}")
     print(f"roster:  {roster_path}" + (f"  (added: {', '.join(added)})" if added and old else ""))
+    if defaulted:
+        print(f"models:  {', '.join(defaulted)} got their role's default model (change it in Settings)")
+    elif old and any(m["id"] != "pm" and not m.get("model") for m in roster["members"]):
+        print("models:  some agents have no model and run on the session's (often Opus); "
+              "--default-models gives them their role's default")
     if rescoped:
         print(f"root:    {', '.join(rescoped)} owns the repository root; the service folders belong to their own engineers")
     print(f"agents:  {', '.join(written) or 'up to date'}" + (f"  (kept your edits: {', '.join(kept)})" if kept else ""))
