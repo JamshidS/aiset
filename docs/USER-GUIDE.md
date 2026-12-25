@@ -116,7 +116,7 @@ Several parts are deliberately simple stubs that contributors are replacing: tod
 
 ## The office
 
-The floor is drawn isometrically by default (rooms, desks, seated bots, a whiteboard with the open task boards); **Classic** in the top-right corner switches to the flat card layout. Hover a desk for its details.
+The floor is drawn isometrically by default (rooms, desks, seated bots, a whiteboard with the open task boards); **Classic** in the top-right corner switches to the flat card layout. Hover a desk for its details. In a hidden browser tab the office and the Brain stop refreshing until you return to the tab.
 
 - **Desks** show each team member as an animated bot. The animation and colour show the state:
   - working: typing
@@ -176,7 +176,7 @@ What each repository in the workspace is built with and what it connects to, rea
 ## Token-saving setup (the agents use these)
 
 - **Tool whitelists**: every agent file has a `tools:` line. Without one, an agent carries every tool, connector and skill definition (~31k tokens) on every turn; with it, it starts at ~5k.
-- **Brief indexes**: `brief_index.py` writes `<name>.index.md` (sections, line ranges, token sizes) next to each knowledge brief; agents read the index and then only the sections they need. The office refreshes stale indexes on every poll; run `python src/aiset/brief_index.py <name>.md` after rewriting a brief.
+- **Brief indexes**: `brief_index.py` writes `<name>.index.md` (sections, line ranges, token sizes) next to each knowledge brief; agents read the index and then only the sections they need. The office refreshes stale indexes on every poll while its page is visible; run `python src/aiset/brief_index.py <name>.md` after rewriting a brief.
 - **teammap nudge**: the engineer, QA and integration-checker files carry a `PreToolUse` hook (`nudge.py`). When one of them greps for a symbol or a route, or reads a long source file whole, the agent gets one line with the `teammap` command that answers it (`symbol`, `code`, `endpoint`, `file`). The call still runs; each suggestion comes once per session; plain-text searches, non-code files and repos teammap can't index are left alone. It only runs while those agents work, not in your own sessions. Claude Code runs hooks from agent files only in a folder you've trusted: the first `claude` (or `<team>-pm`) in the workspace asks, and a `claude -p` run doesn't count as accepting. `aiset-init --no-nudge` leaves it out (remembered as `"nudge": false` in `roster.json`). The task detail shows each agent's teammap calls (🗺️) next to its reads (📖) and searches (🔎), so you can see whether it's used.
 - **Task boards**: shared memory per request (brief, contract, handoffs, log), so the PM doesn't relay between agents. Rules are in `pm.md` and each engineer's file.
 - **`teammap`** (`src/aiset/teammap.py`, installed as the `teammap` command): a code map of the repositories configured in your team's roster.
@@ -255,4 +255,4 @@ Layout and windows are stored in `<team>/settings.json`. The page only accepts w
 
 ## Renaming agents
 
-Use **Settings**, or edit the `name` fields in `<workspace>/.claude/team/roster.json`, or in `src/aiset/roster.json` when using the bundled sample from a source checkout. The running office picks the change up within a couple of seconds and copies the names into `~/.claude/agents/*.md`, so the agents use their new names too. (You can also run `python src/aiset/sync_names.py` by hand.) Agent sessions that are already running keep the old names until they're restarted.
+Use **Settings**, or edit the `name` fields in `<workspace>/.claude/team/roster.json`, or in `src/aiset/roster.json` when using the bundled sample from a source checkout. The running office picks the change up within a couple of seconds while its page is visible and copies the names into `~/.claude/agents/*.md`, so the agents use their new names too. (You can also run `python src/aiset/sync_names.py` by hand.) Agent sessions that are already running keep the old names until they're restarted.

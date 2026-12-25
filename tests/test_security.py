@@ -233,14 +233,20 @@ const pages = JSON.parse(fs.readFileSync(process.argv[2], "utf8"));
   const out = [];
   for (const { script, hint } of pages) {
     const head = script.split("/* ---------- bot svg")[0];
-    const body = ["memberView", "renderBoard", "renderDrawer", "render"].map(n => script.match(new RegExp(`^(async )?function ${n}\\([^]*?^}`, "m"))[0]);
+    const body = ["memberView", "renderBoard", "renderDrawer", "drawAgent", "render"].map(n => script.match(new RegExp(`^(async )?function ${n}\\([^]*?^}`, "m"))[0]);
     const els = {};
-    const document = { querySelector: s => els[s] ??= { textContent: s === "#hint code" ? hint : "", innerHTML: "", style: { setProperty() {} }, querySelectorAll: () => [] } };
+    const element = text => {  // the page has the browser parse what it draws in a copy of the element
+      const el = { textContent: text, innerHTML: "", childNodes: [], getAttribute() {}, setAttribute() {},
+        cloneNode: () => ({ childNodes: [], querySelectorAll: () => [], set innerHTML(html) { el.innerHTML = html; } }) };
+      return el;
+    };
+    const document = { querySelector: s => els[s] ??= element(s === "#hint code" ? hint : "") };
     let shown;
     try {
       shown = await new Function("document", `${head}\n${body.join("\n")}
         const drawerKey = "pm", drawerInstance = null, view = "iso", botSVG = () => "", renderTop = botSVG, renderBoards = botSVG, renderFeed = botSVG, renderIso = botSVG;
         const pm = { id: "pm", name: "Deniz", role: "PM", instances: [] };
+        let shown, asking;
         S = { members: [pm], tasks: [] };
         render();
         return renderDrawer().then(() => ({ bubble: memberView(pm).bubble }));`)(document);

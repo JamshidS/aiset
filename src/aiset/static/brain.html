@@ -178,6 +178,57 @@ const $ = (s, el = document) => el.querySelector(s);
 const esc = s => String(s ?? "").replace(/[&<>"']/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
 const fmtTok = n => { n = n || 0; if (n >= 1e6) return (n / 1e6).toFixed(1) + "M"; if (n >= 1e3) return (n / 1e3).toFixed(1) + "k"; return String(n); };
 
+/* ---------- drawing and polling ---------- */
+// same helpers as in index.html; a poll draws with patch(): it changes only what differs, so a selection, the focus and a half-done click stay
+const text = (el, s) => { s = String(s ?? ""); if (el.textContent !== s) el.textContent = s; };
+const attr = (el, k, v) => { if (el.getAttribute(k) !== String(v)) el.setAttribute(k, v); };
+const age = t => t ? `<time data-ago="${t}"></time>` : "";  // ages() writes the text, so an age that moves on is no change of the HTML
+const ages = (el = document) => el.querySelectorAll("[data-ago]").forEach(x => text(x, ago(+x.dataset.ago)));
+function patch(el, html) {
+  if (el.shown === html) return;
+  el.shown = html;
+  const to = el.cloneNode(false);
+  to.innerHTML = html; ages(to);
+  morph(el, to);
+}
+// a node stays with its item: the data-* attributes say which one that is
+const sameItem = (a, b) => a.nodeName === b.nodeName && (a.nodeName === "TIME" || JSON.stringify(a.dataset) === JSON.stringify(b.dataset));
+function morph(el, to) {
+  const left = [...el.childNodes], next = [...to.childNodes];
+  const take = fits => { const i = left.findIndex(fits); return i < 0 ? null : left.splice(i, 1)[0]; };
+  const kept = next.map(n => take(o => o.isEqualNode(n)));  // all of these first, so a changed piece can't take the node of an unchanged one
+  next.forEach((n, i) => {
+    if (kept[i]) return;
+    const o = kept[i] = take(o => sameItem(o, n));
+    if (!o) kept[i] = n;
+    else if (o.nodeType !== 1) o.nodeValue = n.nodeValue;
+    else {
+      for (const { name } of [...o.attributes]) if (!n.hasAttribute(name)) o.removeAttribute(name);
+      for (const { name, value } of n.attributes) attr(o, name, value);
+      morph(o, n);
+    }
+  });
+  left.forEach(o => o.remove());
+  let at = el.firstChild;
+  for (const n of kept) {  // moving a node drops its focus: step over text and over the one item that moved down instead
+    while (at && at !== n && (at.nodeType !== 1 || at.nextElementSibling === n)) at = at.nextSibling;
+    if (at === n) at = at.nextSibling; else el.insertBefore(n, at);
+  }
+}
+const onClick = (box, sel, f) => $(box).addEventListener("click", e => { const el = e.target.closest(sel); if (el) f(el, e); });
+const get = url => fetch(url, { signal: AbortSignal.timeout(30000) });  // long enough for the first scan of a big workspace
+// runs f now, then every ms after it finished; a hidden tab waits until it is shown
+function poll(f, ms) {
+  let busy = false, timer;
+  const run = async () => {
+    if (busy) return;
+    clearTimeout(timer); busy = true;
+    try { await f(); } finally { busy = false; timer = setTimeout(() => document.hidden || run(), ms); }
+  };
+  document.addEventListener("visibilitychange", () => document.hidden || run());
+  return run();
+}
+
 // stroke icons from Lucide (ISC licence), drawn in currentColor
 const ICONS = {
   bot: '<path d="M12 8V4H8"/><rect width="16" height="12" x="4" y="8" rx="2"/><path d="M2 14h2M20 14h2M15 13v2M9 13v2"/>',
@@ -247,7 +298,7 @@ let alpha = 1, autoFit = true, frame = 0;  // keep fitting the view until the la
 /* ---------- data ---------- */
 async function load() {
   try {
-    const r = await fetch("/api/brain");
+    const r = await get("/api/brain");
     G = await r.json();
   } catch { return; }
   nodes = G.nodes; edges = G.edges;
@@ -422,6 +473,7 @@ let LIVE = { agents: [], extra: [] }, liveSet = new Set(), follow = null, snap =
 // /brain#task=<id>: replay every agent's route on one task instead of the live view
 const TASK = (m => m ? decodeURIComponent(m[1]) : null)(location.hash.match(/task=([^&]+)/));
 let taskLoaded = 0;
+if (TASK) { $("#live .lh b").textContent = "🧭 Task routes"; $("#since").style.display = "none"; }
 const trailLen = () => TASK ? 400 : 15;
 const cursors = new Map();  // agent key -> {from: {x,y}, to: node id, t0}
 const ACTIVE = ["working", "thinking", "waiting"];
@@ -452,7 +504,7 @@ async function loadLive() {
   if (!G) return;
   if (TASK && Date.now() - taskLoaded < 20000) return;
   let data;
-  try { const r = await fetch(TASK ? "/api/brain/task?id=" + encodeURIComponent(TASK) : "/api/brain/live?since=" + since); data = await r.json(); } catch { return; }
+  try { const r = await get(TASK ? "/api/brain/task?id=" + encodeURIComponent(TASK) : "/api/brain/live?since=" + since); data = await r.json(); } catch { return; }
   if (!data) return;
   const first = TASK && !taskLoaded;
   if (TASK) taskLoaded = Date.now();
@@ -489,30 +541,25 @@ async function loadLive() {
 function renderLive() {
   const running = LIVE.agents.filter(a => ACTIVE.includes(a.state));
   $("#live-dot").classList.toggle("off", !running.length);
-  if (TASK) {
-    $("#live .lh b").textContent = "🧭 Task routes";
-    $("#since").style.display = "none";
-    $("#live-n").innerHTML = `<span title="${esc(LIVE.task?.title || TASK)}">${esc(LIVE.task?.title || TASK)}</span> <a class="exit" href="/brain">exit</a>`;
-  } else
-  $("#live-n").textContent = running.length ? `${running.length} agent${running.length > 1 ? "s" : ""} working` : (LIVE.agents.length ? "recent agents" : "no agents running");
-  const el = $("#live-list");
-  el.innerHTML = LIVE.agents.map(a => {
+  patch($("#live-n"), TASK ? `<span title="${esc(LIVE.task?.title || TASK)}">${esc(LIVE.task?.title || TASK)}</span> <a class="exit" href="/brain">exit</a>`
+    : running.length ? `${running.length} agent${running.length > 1 ? "s" : ""} working` : (LIVE.agents.length ? "recent agents" : "no agents running"));
+  patch($("#live-list"), LIVE.agents.map(a => {
     const steps = TASK ? a.steps : a.steps.slice(-10).reverse();
     return `<div class="la s-${a.state} ${openAgent === a.key ? "open" : ""}" style="--c:${a.color}" data-k="${esc(a.key)}">
       <div class="ar"><span class="dot" style="background:${a.color}"></span><b>${esc(a.name)}</b><span class="st">${esc(a.state)}</span>
         <span class="cur" title="${esc(a.title)}">${esc(a.current || a.title)}</span>
         <button class="btn ${follow === a.key ? "on" : ""}" data-follow="${esc(a.key)}">${follow === a.key ? "Following" : "Follow"}</button></div>
-      <div class="steps">${steps.map((s, i) => `<a data-id="${esc(primary(s) || "")}" class="${i === 0 && !TASK ? "last" : ""}"><span class="tm">${TASK ? new Date(s.t * 1000).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit", hour12: false }) : ago(s.t)}</span><span>${svg(TOOL_ICON[s.tool] || "dot", "ico")}</span><span class="tx" title="${esc(s.text)}">${esc(s.text)}</span></a>`).join("") || `<div class="hint" style="padding:4px">No steps on the graph yet.</div>`}</div>
+      <div class="steps">${steps.map((s, i) => `<a data-id="${esc(primary(s) || "")}" data-t="${s.t}" class="${i === 0 && !TASK ? "last" : ""}"><span class="tm">${TASK ? new Date(s.t * 1000).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit", hour12: false }) : age(s.t)}</span><span>${svg(TOOL_ICON[s.tool] || "dot", "ico")}</span><span class="tx" title="${esc(s.text)}">${esc(s.text)}</span></a>`).join("") || `<div class="hint" style="padding:4px">No steps on the graph yet.</div>`}</div>
     </div>`;
-  }).join("") || `<div class="hint" style="padding:6px 2px 0">When an agent works, its path through the graph shows up here and on the map. Pick a longer window above to replay recent tasks.</div>`;
-  el.querySelectorAll(".la .ar").forEach(r => r.addEventListener("click", e => {
-    const k = r.parentElement.dataset.k;
-    if (e.target.dataset.follow) { follow = follow === k ? null : k; if (follow) { snap = true; autoFit = false; if (view.k < 1.1) view.k = 1.1; } }
-    else openAgent = openAgent === k ? null : k;
-    renderLive();
-  }));
-  el.querySelectorAll(".steps a").forEach(a => a.addEventListener("click", () => { if (a.dataset.id) { follow = null; select(a.dataset.id); renderLive(); } }));
+  }).join("") || `<div class="hint" style="padding:6px 2px 0">When an agent works, its path through the graph shows up here and on the map. Pick a longer window above to replay recent tasks.</div>`);
 }
+onClick("#live-list", ".la .ar", (r, e) => {
+  const k = r.parentElement.dataset.k;
+  if (e.target.dataset.follow) { follow = follow === k ? null : k; if (follow) { snap = true; autoFit = false; if (view.k < 1.1) view.k = 1.1; } }
+  else openAgent = openAgent === k ? null : k;
+  renderLive();
+});
+onClick("#live-list", ".steps a", a => { if (a.dataset.id) { follow = null; select(a.dataset.id); renderLive(); } });
 const ago = t => { const s = Math.max(0, Math.round(Date.now() / 1000 - t)); return s < 60 ? s + "s" : s < 3600 ? Math.floor(s / 60) + "m" : Math.floor(s / 3600) + "h"; };
 
 function drawTrails(vis) {
@@ -783,11 +830,8 @@ document.addEventListener("keydown", e => {
 window.addEventListener("resize", resize);
 
 resize();
-load().then(() => { const m = location.hash.match(/node=([^&]+)/); if (m) select(decodeURIComponent(m[1])); });
+poll(load, 15000).then(() => { const m = location.hash.match(/node=([^&]+)/); if (m) select(decodeURIComponent(m[1])); }).finally(() => poll(() => loadLive().finally(ages), 1500));
 requestAnimationFrame(draw);
-setInterval(load, 15000);
-setInterval(loadLive, 1500);
-setTimeout(loadLive, 600);
 </script>
 <script>
 // pages closed in Settings leave the top bar

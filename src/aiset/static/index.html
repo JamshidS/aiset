@@ -474,6 +474,57 @@ const fmtCost = c => c == null ? "" : c >= 100 ? "$" + Math.round(c) : c >= 10 ?
 const tokTitle = t => t ? `${fmtTok(t.total)} tokens${t.cost != null ? ` (≈${fmtCost(t.cost)} at list prices)` : ""} over ${t.turns} turns · fresh input ${fmtTok(t.input)} · cache write ${fmtTok(t.cacheWrite)} · cache read ${fmtTok(t.cacheRead)} · output ${fmtTok(t.output)}` : "";
 const hhmm = t => new Date(t * 1000).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
 
+/* ---------- drawing and polling ---------- */
+// a poll draws with patch(): it changes only what differs, so a selection, the focus and a half-done click stay
+const text = (el, s) => { s = String(s ?? ""); if (el.textContent !== s) el.textContent = s; };
+const attr = (el, k, v) => { if (el.getAttribute(k) !== String(v)) el.setAttribute(k, v); };
+const age = t => t ? `<time data-ago="${t}"></time>` : "";  // ages() writes the text, so an age that moves on is no change of the HTML
+const ages = (el = document) => el.querySelectorAll("[data-ago]").forEach(x => text(x, ago(+x.dataset.ago)));
+function patch(el, html) {
+  if (el.shown === html) return;
+  el.shown = html;
+  const to = el.cloneNode(false);
+  to.innerHTML = html; ages(to);
+  morph(el, to);
+}
+// a node stays with its item: the data-* attributes say which one that is
+const sameItem = (a, b) => a.nodeName === b.nodeName && (a.nodeName === "TIME" || JSON.stringify(a.dataset) === JSON.stringify(b.dataset));
+function morph(el, to) {
+  const left = [...el.childNodes], next = [...to.childNodes];
+  const take = fits => { const i = left.findIndex(fits); return i < 0 ? null : left.splice(i, 1)[0]; };
+  const kept = next.map(n => take(o => o.isEqualNode(n)));  // all of these first, so a changed piece can't take the node of an unchanged one
+  next.forEach((n, i) => {
+    if (kept[i]) return;
+    const o = kept[i] = take(o => sameItem(o, n));
+    if (!o) kept[i] = n;
+    else if (o.nodeType !== 1) o.nodeValue = n.nodeValue;
+    else {
+      for (const { name } of [...o.attributes]) if (!n.hasAttribute(name)) o.removeAttribute(name);
+      for (const { name, value } of n.attributes) attr(o, name, value);
+      morph(o, n);
+    }
+  });
+  left.forEach(o => o.remove());
+  let at = el.firstChild;
+  for (const n of kept) {  // moving a node drops its focus: step over text and over the one item that moved down instead
+    while (at && at !== n && (at.nodeType !== 1 || at.nextElementSibling === n)) at = at.nextSibling;
+    if (at === n) at = at.nextSibling; else el.insertBefore(n, at);
+  }
+}
+const onClick = (box, sel, f) => $(box).addEventListener("click", e => { const el = e.target.closest(sel); if (el) f(el, e); });
+const get = url => fetch(url, { signal: AbortSignal.timeout(30000) });  // long enough for the first scan of a big workspace
+// runs f now, then every ms after it finished; a hidden tab waits until it is shown
+function poll(f, ms) {
+  let busy = false, timer;
+  const run = async () => {
+    if (busy) return;
+    clearTimeout(timer); busy = true;
+    try { await f(); } finally { busy = false; timer = setTimeout(() => document.hidden || run(), ms); }
+  };
+  document.addEventListener("visibilitychange", () => document.hidden || run());
+  return run();
+}
+
 /* ---------- bot svg ---------- */
 function botParts() {
   return `<g class="bot">
@@ -495,7 +546,7 @@ function botParts() {
     <rect class="arm armR" x="120" y="64" width="16" height="9" rx="4.5"/>
   </g>`;
 }
-function botSVG(mini) {
+function botSVG(mini, id = ++botSVG.n) {
   return `<svg class="bot-svg" viewBox="0 0 200 128" preserveAspectRatio="xMidYMax meet">
   <ellipse cx="100" cy="122" rx="86" ry="6" fill="rgba(0,0,0,.35)"/>
   <!-- chair -->
@@ -510,8 +561,8 @@ function botSVG(mini) {
   <!-- monitor -->
   <rect x="134" y="44" width="46" height="34" rx="4" fill="#0f172a" stroke="#334155" stroke-width="2"/>
   <rect class="screen-glow" x="134" y="44" width="46" height="34" rx="4"/>
-  <clipPath id="clip${mini ? "m" : "d"}${++botSVG.n}"><rect x="138" y="48" width="38" height="26"/></clipPath>
-  <g clip-path="url(#clip${mini ? "m" : "d"}${botSVG.n})"><g class="code">
+  <clipPath id="clip${mini ? "m" : "d"}${id}"><rect x="138" y="48" width="38" height="26"/></clipPath>
+  <g clip-path="url(#clip${mini ? "m" : "d"}${id})"><g class="code">
     ${[0,1,2,3,4,5,6,7].map(i => `<rect class="screen-line" x="${140 + (i % 3) * 4}" y="${50 + i * 6}" width="${[22,14,26,10,18,24,12,20][i]}" height="2.5" rx="1"/>`).join("")}
   </g></g>
   <rect x="153" y="78" width="8" height="10" fill="#334155"/>
@@ -542,6 +593,7 @@ function deskEl(id, color, mini) {
   return el;
 }
 function setState(el, st) {
+  if (el.classList.contains("s-" + st)) return;
   for (const c of [...el.classList]) if (c.startsWith("s-")) el.classList.remove(c);
   el.classList.add("s-" + st);
 }
@@ -552,11 +604,11 @@ function setBubble(el, text) {
 function upsert(container, key, make) {
   let el = container.querySelector(`:scope > [data-id="${CSS.escape(key)}"]`);
   if (!el) { el = make(); container.appendChild(el); }
-  el.dataset.seen = "1";
+  el.seen = true;
   return el;
 }
 function prune(container) {
-  for (const el of [...container.children]) { if (!el.dataset.seen) el.remove(); else delete el.dataset.seen; }
+  for (const el of [...container.children]) { if (!el.seen) el.remove(); else el.seen = false; }
 }
 
 function memberView(m) {
@@ -569,7 +621,7 @@ function memberView(m) {
     bubble = top.current || STATE_LABEL[st];
     task = m.id === "pm" ? top.title : top.title;
   }
-  if (top) meta.push(`<span>⏱ ${ago(top.mtime)}</span>`);
+  if (top) meta.push(`<span>⏱ ${age(top.mtime)}</span>`);
   if (top?.assignedBy) meta.push(`<span>📨 from ${esc(top.assignedBy.split(" · ")[0])}</span>`);
   if (m.knowledge) meta.push(m.knowledge.exists ? `<span title="${esc(m.knowledge.file)}">📚 ${m.knowledge.lines} lines${m.knowledge.fieldNotes ? ` · ${m.knowledge.fieldNotes} notes` : ""}</span>` : `<span class="warn">📚 knowledge missing</span>`);
   if (top?.reportStatus) meta.push(`<span>🧾 ${esc(top.reportStatus)}</span>`);
@@ -586,15 +638,15 @@ function renderMembers() {
     const v = memberView(m);
     setState(el, v.st);
     setBubble(el, v.bubble);
-    $(".name", el).textContent = m.name;
-    $(".role", el).textContent = m.role;
-    $(".pill", el).textContent = STATE_LABEL[v.st];
-    $(".duty", el).textContent = m.duty;
-    $(".task .txt", el).textContent = v.task || "—";
-    $(".task .lbl", el).textContent = m.id === "pm" ? "Project" : "Task";
-    $(".meta", el).innerHTML = v.meta;
+    text($(".name", el), m.name);
+    text($(".role", el), m.role);
+    text($(".pill", el), STATE_LABEL[v.st]);
+    text($(".duty", el), m.duty);
+    text($(".task .txt", el), v.task || "—");
+    text($(".task .lbl", el), m.id === "pm" ? "Project" : "Task");
+    patch($(".meta", el), v.meta);
     let badge = $(".badge-count", el);
-    if (m.active > 1) { if (!badge) { badge = document.createElement("span"); badge.className = "badge-count"; el.appendChild(badge); } badge.textContent = "×" + m.active + " active"; }
+    if (m.active > 1) { if (!badge) { badge = document.createElement("span"); badge.className = "badge-count"; el.appendChild(badge); } text(badge, "×" + m.active + " active"); }
     else badge?.remove();
     el.classList.toggle("sel", selected?.id === m.id);
   }
@@ -603,33 +655,31 @@ function renderMembers() {
 
 function renderContractors() {
   const z = $("#z-bench");
-  if (!S.contractors.length) { z.innerHTML = `<div class="empty">No helper agents right now.</div>`; return; }
+  if (!S.contractors.length) { if (!$(".empty", z)) z.innerHTML = `<div class="empty">No helper agents right now.</div>`; return; }
   z.querySelector(".empty")?.remove();
   for (const c of S.contractors) {
     const [nm, , color] = CONTRACTOR[c.agentType] || [c.agentType, "Custom agent", "#94a3b8"];
     const el = upsert(z, c.key, () => deskEl(c.key, color, true));
     setState(el, c.state);
     setBubble(el, c.current || STATE_LABEL[c.state]);
-    $(".name", el).textContent = nm;
-    $(".role", el).textContent = c.title;
-    $(".pill", el).textContent = STATE_LABEL[c.state];
-    $(".meta", el).innerHTML = `<span>⏱ ${ago(c.mtime)}</span>${c.assignedBy ? `<span>📨 ${esc(c.assignedBy)}</span>` : ""}${c.tokens?.total ? `<span class="tok" title="${esc(tokTitle(c.tokens))}">${mdl(c.tokens.model)} 🪙 ${fmtTok(c.tokens.total)}</span>` : ""}`;
+    text($(".name", el), nm);
+    text($(".role", el), c.title);
+    text($(".pill", el), STATE_LABEL[c.state]);
+    patch($(".meta", el), `<span>⏱ ${age(c.mtime)}</span>${c.assignedBy ? `<span>📨 ${esc(c.assignedBy)}</span>` : ""}${c.tokens?.total ? `<span class="tok" title="${esc(tokTitle(c.tokens))}">${mdl(c.tokens.model)} 🪙 ${fmtTok(c.tokens.total)}</span>` : ""}`);
     el.classList.toggle("sel", selected?.id === c.key);
   }
   prune(z);
 }
 
 function renderSessions() {
-  const z = $("#z-sessions");
-  if (!S.sessions.length) { z.innerHTML = `<div class="empty">No other Claude sessions in the last ${S.windowHours}h.</div>`; return; }
-  z.innerHTML = S.sessions.slice(0, 5).map(s => `
+  patch($("#z-sessions"), S.sessions.slice(0, 5).map(s => `
     <div class="sess-card s-${s.state}" data-key="${esc(s.key)}">
       <span class="dot" style="background:var(--sc)"></span>
       <div><div class="t">${esc(s.title)}</div><div class="c">${esc(s.project)} · ${esc(s.current || STATE_LABEL[s.state])}</div></div>
       <span class="pill">${STATE_LABEL[s.state]}</span>
-    </div>`).join("");
-  z.querySelectorAll(".sess-card").forEach(el => el.addEventListener("click", () => openDrawer(el.dataset.key)));
+    </div>`).join("") || `<div class="empty">No other Claude sessions in the last ${S.windowHours}h.</div>`);
 }
+onClick("#z-sessions", ".sess-card", el => openDrawer(el.dataset.key));
 
 /* ---------- side panel ---------- */
 const COLS = [
@@ -650,82 +700,79 @@ function chip(rs, col) {
   return `<span class="chip ${cls}">${esc(rs)}</span>`;
 }
 function renderBoard() {
-  $("#n-board").textContent = S.tasks.filter(t => t.column !== "done").length;
+  text($("#n-board"), S.tasks.filter(t => t.column !== "done").length);
   const el = $("#p-board");
-  if (!S.tasks.length) { el.innerHTML = `<div class="empty">No assignments yet. Ask ${esc(pmName())} for something with <code>${esc(PM_COMMAND)}</code> and the tasks she hands out will show up here.</div>`; return; }
-  el.innerHTML = COLS.map(([k, label, color]) => {
+  if (!S.tasks.length) return patch(el, `<div class="empty">No assignments yet. Ask ${esc(pmName())} for something with <code>${esc(PM_COMMAND)}</code> and the tasks she hands out will show up here.</div>`);
+  patch(el, COLS.map(([k, label, color]) => {
     const items = S.tasks.filter(t => t.column === k);
     if (!items.length && k !== "progress") return "";
-    return `<div class="col"><h3><span class="dot" style="background:${color}"></span>${label} · ${items.length}</h3>
+    return `<div class="col" data-col="${k}"><h3><span class="dot" style="background:${color}"></span>${label} · ${items.length}</h3>
       ${items.slice(0, k === "done" ? 12 : 30).map(t => { const [nm, c] = who(t.agent); return `
-        <div class="tcard" style="--c:${c}" data-sub="${esc(t.subKey || "")}" data-agent="${esc(t.agent)}">
-          <div class="top"><b>${esc(nm)}</b> · ${esc(t.assignedBy.split(" · ")[0])} → ${ago(t.t)} ${chip(t.reportStatus, k)}</div>
+        <div class="tcard" style="--c:${c}" data-id="${esc(t.id)}" data-sub="${esc(t.subKey || "")}" data-agent="${esc(t.agent)}">
+          <div class="top"><b>${esc(nm)}</b> <span>· ${esc(t.assignedBy.split(" · ")[0])} → ${age(t.t)}</span> ${chip(t.reportStatus, k)}</div>
           <div class="d">${esc(t.description)}</div>
           ${t.model || t.tokens?.total ? `<div class="cur" title="${esc(t.modelReason ? "Model: " + t.modelReason : (t.modelRequested ? "" : "No model chosen by the lead (inherited)"))}">${mdl(t.model)}${t.modelRequested ? "" : ` <span style="color:var(--faint)">inherited</span>`} ${t.tokens?.total ? `<span class="tok" title="${esc(tokTitle(t.tokens))}">🪙 ${fmtTok(t.tokens.total)}${t.tokens.cost != null ? " · " + fmtCost(t.tokens.cost) : ""}</span>` : ""}${t.modelReason ? ` · ${esc(t.modelReason)}` : ""}</div>` : ""}
           ${k === "progress" && t.current ? `<div class="cur">${esc(t.current)}</div>` : ""}
         </div>`; }).join("") || `<div class="empty">Nothing running.</div>`}
     </div>`;
-  }).join("");
-  el.querySelectorAll(".tcard").forEach(c => c.addEventListener("click", () => {
-    const agent = c.dataset.agent, sub = c.dataset.sub;
-    const member = S.members.find(m => m.id === agent);
-    openDrawer(member ? member.id : sub, sub);
-  }));
+  }).join(""));
 }
+onClick("#p-board", ".tcard", c => {
+  const agent = c.dataset.agent, sub = c.dataset.sub;
+  const member = S.members.find(m => m.id === agent);
+  openDrawer(member ? member.id : sub, sub);
+});
 function agentBar(agents, total) {
   return `<div class="tokbar">${agents.map(a => `<i style="width:${(100 * a.total / total).toFixed(2)}%;background:${who(a.agent)[1]}" title="${esc(who(a.agent)[0])} ${fmtTok(a.total)}"></i>`).join("")}</div>`;
 }
 const TASK_CHIP = { open: "run", closed: "ok", untracked: "warn" };
 function renderBoards() {
   const tasks = S.pmTasks || [];
-  $("#n-boards").textContent = tasks.filter(t => t.status === "open").length;
+  text($("#n-boards"), tasks.filter(t => t.status === "open").length);
   const el = $("#p-boards");
-  if (!tasks.length) { el.innerHTML = `<div class="empty">No tasks yet. Every request ${esc(pmName())} works on shows up here with the tokens all agents used for it. A task is named by its board (<code>~/.claude/team/tasks/</code>) or its episode.</div>`; return; }
-  el.innerHTML = tasks.map(t => `
+  if (!tasks.length) return patch(el, `<div class="empty">No tasks yet. Every request ${esc(pmName())} works on shows up here with the tokens all agents used for it. A task is named by its board (<code>~/.claude/team/tasks/</code>) or its episode.</div>`);
+  patch(el, tasks.map(t => `
     <div class="bcard${t.status === "untracked" ? " dim" : ""}" data-id="${esc(t.id)}">
       <div class="top"><span>${t.hasBoard ? "📋" : t.hasEpisode ? "📝" : "💬"} ${esc(t.id.startsWith("current:") ? "no board / episode" : t.id)}</span><span class="chip ${TASK_CHIP[t.status] || "ok"}">${esc(t.status)}</span></div>
       <div class="d">${esc(t.title)}</div>
       ${t.tokens?.total ? agentBar(t.agents, t.tokens.total) : ""}
       <div class="ag">${t.agents.map(a => { const [nm, c] = who(a.agent); return `<span><b style="color:${c}">${esc(nm)}</b> ${fmtTok(a.total)}${a.runs > 1 ? ` ×${a.runs}` : ""}</span>`; }).join("")}</div>
-      <div class="top" style="margin-top:6px"><span>updated ${ago(t.t)}</span><span class="tok" title="${esc(tokTitle(t.tokens))}">🪙 ${fmtTok(t.tokens?.total)}${t.tokens?.cost != null ? " · " + fmtCost(t.tokens.cost) : ""}</span></div>
+      <div class="top" style="margin-top:6px"><span>updated ${age(t.t)}</span><span class="tok" title="${esc(tokTitle(t.tokens))}">🪙 ${fmtTok(t.tokens?.total)}${t.tokens?.cost != null ? " · " + fmtCost(t.tokens.cost) : ""}</span></div>
       <div class="tacts"><button class="tact" data-act="routes" title="Which agent went where on this task">🧭 Agent routes</button><a class="tact" href="/brain#task=${encodeURIComponent(t.id)}" title="Draw every agent's route on the Brain map">🧠 Map</a></div>
-    </div>`).join("");
-  el.querySelectorAll(".bcard").forEach(c => c.addEventListener("click", e => {
-    if (e.target.closest("a.tact")) return;
-    const routes = !!e.target.closest('[data-act="routes"]');
-    openDrawer("task:" + c.dataset.id);
-    if (routes) { taskView = "routes"; renderDrawer(); }
-  }));
+    </div>`).join(""));
 }
-async function renderTaskDrawer(id) {
-  let t = null;
-  try { const r = await fetch("/api/task?id=" + encodeURIComponent(id)); t = r.ok ? await r.json() : null; } catch {}
-  if (!t || drawerKey !== "task:" + id) return;
+onClick("#p-boards", ".bcard", (c, e) => {
+  if (e.target.closest("a.tact")) return;
+  const routes = !!e.target.closest('[data-act="routes"]');
+  openDrawer("task:" + c.dataset.id);
+  if (routes) { taskView = "routes"; renderDrawer(); }
+});
+function drawTask(id, t) {
   const u = t.usage;
-  $("#drawer").style.setProperty("--c", "#eab308");
-  $("#d-head").className = "dh";
-  $("#d-head").innerHTML = `<div class="av" style="font-size:44px;display:grid;place-items:center">${t.hasBoard ? "📋" : t.hasEpisode ? "📝" : "💬"}</div>
+  attr($("#drawer"), "style", "--c:#eab308");
+  attr($("#d-head"), "class", "dh");
+  patch($("#d-head"), `<div class="av" style="font-size:44px;display:grid;place-items:center">${t.hasBoard ? "📋" : t.hasEpisode ? "📝" : "💬"}</div>
     <div><h2>${esc(t.title)}</h2><p>Task · ${esc(t.status)}${u ? ` · 🪙 ${fmtTok(u.tokens.total)}${u.tokens.cost != null ? ` · ≈${fmtCost(u.tokens.cost)}` : ""}` : ""}</p><p style="color:var(--faint)">${esc(t.id.startsWith("current:") ? "No board or episode yet" : t.id)}</p></div>
-    <button class="x" onclick="closeDrawer()">✕</button>`;
+    <button class="x" onclick="closeDrawer()">✕</button>`);
   if (taskView === "routes") return renderTaskRoutes(id);
-  const sec = (title, text) => text ? `<div class="sec"><h4>${title}</h4><div class="box pre">${esc(text)}</div></div>` : "";
+  const sec = (title, text) => text ? `<div class="sec" data-s="${esc(title)}"><h4>${title}</h4><div class="box pre">${esc(text)}</div></div>` : "";
   let h = "";
   if (u) {
     h += tokenSection(u.tokens, null, `🪙 Tokens · all agents`);
     const hasCost = u.tokens.cost != null, val = tk => (hasCost ? tk.cost : tk.total) || 0;
     const max = Math.max(...u.agents.map(a => val(a.tokens))) || 1;
-    h += `<div class="sec"><h4>👥 By agent</h4><div class="box agtab">
+    h += `<div class="sec" data-s="agents"><h4>👥 By agent</h4><div class="box agtab">
       <span></span><span class="h">Agent</span><span class="h r">Runs</span><span class="h r">Tokens</span><span class="h r">Cost</span><span class="h r">Share</span>
       ${u.agents.map(a => { const [nm, c] = who(a.agent), tk = a.tokens; return `
         <span class="dot" style="background:${c}"></span><span title="${esc(tokTitle(tk))}"><b style="color:${c}">${esc(nm)}</b>${a.agent === "pm" ? ` <span style="color:var(--faint)">lead</span>` : ""} ${Object.keys(tk.byModel).map(m => mdl(m)).join(" ")}</span>
         <span class="r">${a.runs}</span><span class="r tok">${fmtTok(tk.total)}</span><span class="r tok">${fmtCost(tk.cost)}</span><span class="r" title="share of the task's ${hasCost ? "cost" : "tokens"}">${Math.round(100 * val(tk) / (val(u.tokens) || 1))}%</span>
         <div class="bar"><i style="width:${(100 * val(tk) / max).toFixed(1)}%;background:${c}"></i></div>`; }).join("")}
     </div></div>`;
-    h += `<div class="sec"><h4>🧾 Runs</h4><div class="box runs" style="padding:4px 8px">${u.runs.map(r => { const [nm, c] = who(r.agent); return `
+    h += `<div class="sec" data-s="runs"><h4>🧾 Runs</h4><div class="box runs" style="padding:4px 8px">${u.runs.map(r => { const [nm, c] = who(r.agent); return `
       <div class="run" data-agent="${esc(r.agent)}" data-key="${esc(r.key)}">
         <span><span class="w" style="color:${c}">${esc(nm)}</span> ${mdl(r.tokens.model)} ${r.lead ? `<span style="color:var(--faint)">lead turns on this task</span>` : chip(r.reportStatus, r.state === "working" || r.state === "thinking" ? "progress" : "done")}</span>
         <span class="tok" title="${esc(tokTitle(r.tokens))}">🪙 ${fmtTok(r.tokens.total)}${r.tokens.cost != null ? " · " + fmtCost(r.tokens.cost) : ""}</span>
-        <span class="s">${esc(r.description || "")} · ${ago(r.t)}</span>
+        <span class="s">${esc(r.description || "")} · ${age(r.t)}</span>
       </div>`; }).join("")}</div></div>`;
   } else h += `<div class="sec"><div class="box">No token usage recorded for this task in the last ${S.windowHours}h+ of transcripts.</div></div>`;
   const b = t.board;
@@ -735,29 +782,24 @@ async function renderTaskDrawer(id) {
     h += sec("🕒 Log", b.log);
   }
   h += sec("📝 Episode", t.episode);
-  const body = $("#d-body"), keep = body.scrollTop;
-  body.innerHTML = taskTabs() + h;
-  bindTaskTabs(body);
-  body.scrollTop = keep;
-  body.querySelectorAll(".run").forEach(r => r.addEventListener("click", () => {
-    const member = S.members.find(m => m.id === r.dataset.agent);
-    openDrawer(member ? member.id : r.dataset.key, r.dataset.key);
-  }));
+  patch($("#d-body"), taskBody(id, h));
 }
+onClick("#d-body", ".run[data-key]", r => {  // the "running" chip in a row has the class too
+  const member = S.members.find(m => m.id === r.dataset.agent);
+  openDrawer(member ? member.id : r.dataset.key, r.dataset.key);
+});
 /* ---------- task routes: where each agent went ---------- */
 let taskView = "overview", routeFile = null, routeArea = null;
 const routesCache = new Map(), openRuns = new Set();
 const ROUTE_ICON = { read: "📖", edit: "✏️", search: "🔎", shell: "⌨️", test: "🧪", map: "🗺️", db: "🗄️", git: "🌿", delegate: "📨", handback: "📤", ask: "❓", web: "🌐", tool: "🧰" };
 const AREA_HUE = a => { let h = 0; for (const c of a) h = (h * 31 + c.charCodeAt(0)) % 360; return h; };
-function taskTabs() {
-  return `<div class="dtabs"><button data-v="overview" class="${taskView === "overview" ? "on" : ""}">Overview</button><button data-v="routes" class="${taskView === "routes" ? "on" : ""}">🧭 Routes</button></div>`;
+function taskBody(id, html) {
+  return `<div data-task="${esc(id)}"><div class="dtabs"><button data-v="overview" class="${taskView === "overview" ? "on" : ""}">Overview</button><button data-v="routes" class="${taskView === "routes" ? "on" : ""}">🧭 Routes</button></div>${html}</div>`;
 }
-function bindTaskTabs(body) {
-  body.querySelectorAll(".dtabs button").forEach(b => b.addEventListener("click", () => {
-    if (taskView === b.dataset.v) return;
-    taskView = b.dataset.v; body.scrollTop = 0; renderDrawer();
-  }));
-}
+onClick("#d-body", ".dtabs button", b => {
+  if (taskView === b.dataset.v) return;
+  taskView = b.dataset.v; $("#d-body").scrollTop = 0; renderDrawer();
+});
 function areaBadge(area) {
   return `<span class="area" style="--h:${AREA_HUE(area)}">${esc(area)}</span>`;
 }
@@ -792,23 +834,23 @@ function compressSteps(steps) {
 const hm = t => new Date(t * 1000).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit", hour12: false });
 const dur = (a, b) => { const m = Math.round((b - a) / 60); return m < 1 ? "<1m" : m < 60 ? m + "m" : Math.floor(m / 60) + "h " + (m % 60) + "m"; };
 async function renderTaskRoutes(id) {
-  let r = routesCache.get(id);
-  if (!r || Date.now() - r.at > 15000) {
-    try { const res = await fetch("/api/task/routes?id=" + encodeURIComponent(id)); r = { at: Date.now(), data: res.ok ? await res.json() : null }; } catch { r = { at: Date.now(), data: null }; }
-    routesCache.set(id, r);
-  }
-  if (drawerKey !== "task:" + id || taskView !== "routes") return;
-  const d = r.data, body = $("#d-body"), keep = body.scrollTop;
-  if (!d || !d.runs.length) {
-    body.innerHTML = taskTabs() + `<div class="sec"><div class="box">No tool steps recorded for this task.</div></div>`;
-    bindTaskTabs(body); return;
-  }
+  const r = routesCache.get(id) || { at: 0, data: null };
+  routesCache.set(id, r);
+  if (r.at) drawRoutes(id, r.data);
+  if (r.busy || Date.now() - r.at <= 15000) return;
+  r.busy = true;
+  try { const res = await get("/api/task/routes?id=" + encodeURIComponent(id)); r.data = res.ok ? await res.json() : null; r.at = Date.now(); } catch {}
+  r.busy = false;
+  if (drawerKey === "task:" + id && taskView === "routes") drawRoutes(id, r.data);
+}
+function drawRoutes(id, d) {
+  if (!d || !d.runs.length) return patch($("#d-body"), taskBody(id, `<div class="sec"><div class="box">No tool steps recorded for this task.</div></div>`));
   const agents = [...new Set(d.runs.map(x => x.agent))];
   const areas = [...new Set(d.files.map(f => f.area))];
-  let h = taskTabs();
+  let h = "";
   // 1. who went where, in one line per run
   h += `<div class="sec"><h4>🧭 Agents on this task <a class="maplink" href="/brain#task=${encodeURIComponent(id)}">🧠 Show on the Brain map</a></h4><div class="box rsum">${d.runs.map((x, i) => { const [nm, c] = who(x.agent); const k = x.counts;
-    return `<button class="rs" data-i="${i}" style="--c:${c}"><span class="dot" style="background:${c}"></span><b style="color:${c}">${esc(nm)}</b>${x.lead ? `<span class="mutedtx">lead</span>` : ""}
+    return `<button class="rs" data-k="${esc(x.key + "#" + i)}" style="--c:${c}"><span class="dot" style="background:${c}"></span><b style="color:${c}">${esc(nm)}</b>${x.lead ? `<span class="mutedtx">lead</span>` : ""}
       <span class="nums"><span title="files">📂 ${x.files}</span>${k.read ? `<span title="reads">📖 ${k.read}</span>` : ""}${k.edit ? `<span title="edits">✏️ ${k.edit}</span>` : ""}${k.search ? `<span title="searches">🔎 ${k.search}</span>` : ""}${k.map ? `<span title="teammap calls">🗺️ ${k.map}</span>` : ""}${k.test ? `<span title="test runs">🧪 ${k.test}</span>` : ""}${k.db ? `<span title="db queries">🗄️ ${k.db}</span>` : ""}${k.delegate ? `<span title="assignments">📨 ${k.delegate}</span>` : ""}</span>
       <span class="when">${hm(x.start)} · ${dur(x.start, x.end)}</span></button>`; }).join("")}</div></div>`;
   // 2. files x agents
@@ -845,49 +887,45 @@ async function renderTaskRoutes(id) {
     </details>`;
   });
   h += `</div>`;
-  body.innerHTML = h;
-  body.scrollTop = keep;
-  bindTaskTabs(body);
-  body.querySelectorAll("details.route").forEach(el => el.addEventListener("toggle", () => {
-    if (el.open) openRuns.add(el.dataset.k); else openRuns.delete(el.dataset.k);
-    if (openRuns.size === 0) openRuns.add("none");
-  }));
-  body.querySelectorAll(".fr").forEach(el => el.addEventListener("click", () => { routeFile = routeFile === el.dataset.p ? null : el.dataset.p; renderTaskRoutes(id); }));
-  body.querySelectorAll(".areas button").forEach(el => el.addEventListener("click", () => { routeArea = el.dataset.a || null; renderTaskRoutes(id); }));
-  body.querySelector(".clr")?.addEventListener("click", e => { e.preventDefault(); routeFile = null; renderTaskRoutes(id); });
-  body.querySelectorAll(".rs").forEach(el => el.addEventListener("click", () => {
-    const runKey = d.runs[+el.dataset.i].key + "#" + el.dataset.i;
-    openRuns.add(runKey); renderTaskRoutes(id).then(() => body.querySelector(`details.route[data-k="${CSS.escape(runKey)}"]`)?.scrollIntoView({ behavior: "smooth", block: "start" }));
-  }));
+  patch($("#d-body"), taskBody(id, h));
 }
+$("#d-body").addEventListener("toggle", ({ target: el }) => {
+  if (!el.matches("details.route")) return;
+  if (el.open) openRuns.add(el.dataset.k); else openRuns.delete(el.dataset.k);
+  if (openRuns.size === 0) openRuns.add("none");
+}, true);  // toggle doesn't bubble
+const redrawRoutes = () => { if (taskView === "routes" && drawerKey?.startsWith("task:")) renderTaskRoutes(drawerKey.slice(5)); };
+onClick("#d-body", ".fr", el => { routeFile = routeFile === el.dataset.p ? null : el.dataset.p; redrawRoutes(); });
+onClick("#d-body", ".areas button", el => { routeArea = el.dataset.a || null; redrawRoutes(); });
+onClick("#d-body", ".clr", (el, e) => { e.preventDefault(); routeFile = null; redrawRoutes(); });
+onClick("#d-body", ".rs", el => {
+  openRuns.add(el.dataset.k); redrawRoutes();
+  $(`#d-body details.route[data-k="${CSS.escape(el.dataset.k)}"]`)?.scrollIntoView({ behavior: "smooth", block: "start" });
+});
 function renderFeed() {
-  const el = $("#p-feed");
-  el.innerHTML = S.feed.slice(0, 100).map(e => {
+  patch($("#p-feed"), S.feed.slice(0, 100).map(e => {
     const [nm, c] = e.who === "pm" ? who("pm") : e.who === "lead" ? ["Claude", "#e2e8f0"] : who(e.who);
-    return `<div class="feed-item" data-key="${esc(e.key)}"><span class="tm">${hhmm(e.t)}</span><span class="ic">${KIND_ICON[e.kind] || "•"}</span>
+    return `<div class="feed-item" data-key="${esc(e.key)}" data-t="${e.t}"><span class="tm">${hhmm(e.t)}</span><span class="ic">${KIND_ICON[e.kind] || "•"}</span>
       <span class="tx"><span class="who" style="color:${c}">${esc(nm)}</span> <span style="color:var(--faint)">${esc(e.project)}</span> · ${esc(e.text)}</span></div>`;
-  }).join("") || `<div class="empty">Quiet in here.</div>`;
-  el.querySelectorAll(".feed-item").forEach(f => f.addEventListener("click", () => openDrawer(f.dataset.key)));
+  }).join("") || `<div class="empty">Quiet in here.</div>`);
 }
+onClick("#p-feed", ".feed-item", f => openDrawer(f.dataset.key));
 
 function renderTop() {
   const all = [...S.members.flatMap(m => m.instances.slice(0, 1)), ...S.contractors, ...S.sessions];
   const count = st => all.filter(x => x.state === st).length;
   const done = S.tasks.filter(t => t.column === "done").length;
-  $("#stats").innerHTML = [
+  patch($("#stats"), [
     ["working", "Working", count("working") + count("thinking")],
     ["waiting", "Need you", count("waiting")],
     ["done", "Tasks done", done],
   ].map(([s, l, n]) => `<span class="stat"><span class="dot" style="background:var(--${s})"></span>${l} <b>${n}</b></span>`).join("")
    + tokStat("Team", S.tokens.team) + tokStat("All sessions", S.tokens.all)
-   + `<span class="stat">window <b>${S.windowHours}h</b></span>`;
+   + `<span class="stat">window <b>${S.windowHours}h</b></span>`);
   const asks = [...S.members.flatMap(m => m.instances.slice(0, 1).map(i => ({ ...i, nm: m.name }))), ...S.sessions.map(s => ({ ...s, nm: "Claude" }))]
     .filter(x => x.state === "waiting");
-  const a = $("#alert");
-  if (asks.length) {
-    a.classList.add("show");
-    $("#alert-text").innerHTML = asks.map(x => `<b>${esc(x.nm)}</b> (${esc(x.project)}): ${esc(x.current)}`).join(" &nbsp;·&nbsp; ") + ` — answer in that terminal`;
-  } else a.classList.remove("show");
+  $("#alert").classList.toggle("show", !!asks.length);
+  if (asks.length) patch($("#alert-text"), asks.map(x => `<b>${esc(x.nm)}</b> (${esc(x.project)}): ${esc(x.current)}`).join(" &nbsp;·&nbsp; ") + ` — answer in that terminal`);
 }
 
 function tokStat(label, t) {
@@ -963,6 +1001,7 @@ function isoDesk(key, x, y, color) {
 }
 
 let isoSig = "", isoSlots = {};
+const seated = (list, n) => list.slice(0, n).sort((a, b) => a.key < b.key ? -1 : 1);  // the state lists the latest first; a seat stays where it is
 const at = (x, y) => `data-x="${x.toFixed(1)}" data-y="${y.toFixed(1)}"`;  // stage coords; isoFit scales them
 function isoLayout() {
   // desk slots per room, in rows of up to 4
@@ -977,21 +1016,22 @@ function isoLayout() {
 }
 const roomOn = id => !UI || UI.rooms[id] !== false;
 function renderIso() {
-  const sig = Object.entries(UI?.rooms || {}).join() + "|" + S.members.map(m => m.id + m.zone + m.color).join() + "|" + S.sessions.slice(0, 5).map(s => s.key).join() + "|" + S.contractors.slice(0, 10).map(c => c.key).join();
+  const leads = seated(S.sessions, 5), helpers = seated(S.contractors, 10);
+  const sig = Object.entries(UI?.rooms || {}).join() + "|" + S.members.map(m => m.id + m.zone + m.color).join() + "|" + leads.map(s => s.key).join() + "|" + S.sessions.length + "|" + helpers.map(c => c.key).join();
   const svg = $("#iso-svg"), ov = $("#iso-ov");
   if (sig !== isoSig) {
     isoSig = sig;
     isoSlots = isoLayout();
     let g = ISO_ROOMS.filter(r => roomOn(r.id)).map(isoRoom).join("");
-    const sessions = roomOn("lounge") ? S.sessions : [], contractors = roomOn("bench") ? S.contractors : [];
+    const sessions = roomOn("lounge") ? leads : [], contractors = roomOn("bench") ? helpers : [];
     // whiteboard on the PM office's left wall
     g += `<polygon points="${pts([0, 1, 14], [0, 4, 14], [0, 4, 50], [0, 1, 50])}" fill="#f1f5f9" stroke="#94a3b8" stroke-width="2" style="cursor:pointer" id="iso-wb-shape"/>`;
     // lounge: a sofa along the back wall
     if (roomOn("lounge")) g += isoBox(9, .6, 11, 1, 14, 0, "#3d3866", "#262241", "#2f2a50") + isoBox(9, .2, 11, .4, 30, 0, "#4b457d", "#2b2749", "#37325f");
     const objs = [];
     for (const [id, sl] of Object.entries(isoSlots)) objs.push([sl.x + sl.y, isoDesk(id, sl.x, sl.y, sl.m.color)]);
-    sessions.slice(0, 5).forEach((s, i) => objs.push([10 + i * 2.2 + 1.4, `<g class="iso-desk iso-sess" data-key="${esc(s.key)}" style="--c:#e2e8f0">${isoBot(10 + i * 2.2, 1.4, .42, 14)}</g>`]));
-    contractors.slice(0, 10).forEach((c, i) => {
+    sessions.forEach((s, i) => objs.push([10 + i * 2.2 + 1.4, `<g class="iso-desk iso-sess" data-key="${esc(s.key)}" style="--c:#e2e8f0">${isoBot(10 + i * 2.2, 1.4, .42, 14)}</g>`]));
+    contractors.forEach((c, i) => {
       const [, , color] = CONTRACTOR[c.agentType] || [0, 0, "#94a3b8"];
       const x = 1.2 + i * 2, y = 23.3;
       objs.push([x + y, `<g class="iso-desk iso-con" data-key="${esc(c.key)}" style="--c:${color}">${isoBot(x + .5, y - .4, .42)}${isoBox(x, y, 1, .7, 14, 0, "#6b7280", "#374151", "#4b5563")}</g>`]);
@@ -1007,10 +1047,10 @@ function renderIso() {
       o += `<div class="bubble iso-bubble" data-b="${esc(id)}" ${at(bx, by - 62)}></div>
         <div class="iso-plate" data-key="${esc(id)}" ${at(px, py - 6)} style="--c:${sl.m.color}"><div class="r1"><b></b><span class="pill"></span></div><div class="r2"></div></div>`;
     }
-    sessions.slice(0, 5).forEach((s, i) => { const [px, py] = iso(10 + i * 2.2 + .9, 2.7); o += `<div class="iso-plate mini" data-key="${esc(s.key)}" ${at(px, py)} style="--c:#e2e8f0"></div>`; });
-    if (sessions.length > 5) { const [px, py] = iso(18, 5); o += `<div class="iso-more" ${at(px, py)}>+${S.sessions.length - 5} more</div>`; }
+    sessions.forEach((s, i) => { const [px, py] = iso(10 + i * 2.2 + .9, 2.7); o += `<div class="iso-plate mini" data-key="${esc(s.key)}" ${at(px, py)} style="--c:#e2e8f0"></div>`; });
+    if (roomOn("lounge") && S.sessions.length > 5) { const [px, py] = iso(18, 5); o += `<div class="iso-more" ${at(px, py)}>+${S.sessions.length - 5} more</div>`; }
     if (roomOn("lounge") && !S.sessions.length) { const [px, py] = iso(14.5, 3.5); o += `<div class="iso-more" ${at(px, py)}>No other Claude sessions in the last ${S.windowHours}h.</div>`; }
-    contractors.slice(0, 10).forEach((c, i) => { const [px, py] = iso(1.2 + i * 2 + 1.2, 24.4); o += `<div class="iso-plate mini" data-key="${esc(c.key)}" ${at(px, py)} style="--c:${(CONTRACTOR[c.agentType] || [0, 0, "#94a3b8"])[2]}"></div>`; });
+    contractors.forEach((c, i) => { const [px, py] = iso(1.2 + i * 2 + 1.2, 24.4); o += `<div class="iso-plate mini" data-key="${esc(c.key)}" ${at(px, py)} style="--c:${(CONTRACTOR[c.agentType] || [0, 0, "#94a3b8"])[2]}"></div>`; });
     if (roomOn("bench") && !S.contractors.length) { const [px, py] = iso(10.5, 23.5); o += `<div class="iso-more" ${at(px, py)}>No helper agents right now.</div>`; }
     const [wx, wy] = iso(0, 2.5, 32);
     o += `<div class="iso-wb" id="iso-wb" ${at(wx, wy)}></div>`;
@@ -1033,22 +1073,22 @@ function renderIso() {
     setState(g, v.st); g.classList.toggle("sel", selected?.id === id);
     const b = ov.querySelector(`[data-b="${CSS.escape(id)}"]`);
     if (b.textContent !== v.bubble) { b.textContent = v.bubble; b.classList.remove("flash"); void b.offsetWidth; b.classList.add("flash"); }
-    b.style.display = ["idle", "off"].includes(v.st) ? "none" : "";
+    const quiet = ["idle", "off"].includes(v.st) ? "none" : ""; if (b.style.display !== quiet) b.style.display = quiet;
     const p = ov.querySelector(`.iso-plate[data-key="${CSS.escape(id)}"]`);
     setState(p, v.st); p.classList.toggle("sel", selected?.id === id);
-    $(".r1 b", p).textContent = m.name;
-    $(".pill", p).textContent = STATE_LABEL[v.st];
-    $(".r2", p).innerHTML = [esc(m.role), top?.tokens?.total ? `${mdl(top.tokens.model)} 🪙 ${fmtTok(top.tokens.total)}` : "", m.active > 1 ? `×${m.active}` : ""].filter(Boolean).map(x => `<span>${x}</span>`).join("");
+    text($(".r1 b", p), m.name);
+    text($(".pill", p), STATE_LABEL[v.st]);
+    patch($(".r2", p), [esc(m.role), top?.tokens?.total ? `${mdl(top.tokens.model)} 🪙 ${fmtTok(top.tokens.total)}` : "", m.active > 1 ? `×${m.active}` : ""].filter(Boolean).map(x => `<span>${x}</span>`).join(""));
   }
-  for (const s of [...S.sessions.slice(0, 5), ...S.contractors.slice(0, 10)]) {
+  for (const s of [...leads, ...helpers]) {
     const g = svg.querySelector(`.iso-desk[data-key="${CSS.escape(s.key)}"]`), p = ov.querySelector(`.iso-plate[data-key="${CSS.escape(s.key)}"]`);
     if (!g || !p) continue;
     setState(g, s.state); setState(p, s.state);
     const nm = s.kind === "main" ? s.project : (CONTRACTOR[s.agentType] || [s.agentType])[0];
-    p.innerHTML = `<span class="dot" style="background:var(--sc)"></span> <b>${esc(nm)}</b>`;
+    patch(p, `<span class="dot" style="background:var(--sc)"></span> <b>${esc(nm)}</b>`);
   }
   const open = S.boards.filter(b => b.status === "open").length;
-  $("#iso-wb").innerHTML = `📋 ${open} open board${open === 1 ? "" : "s"}<small>${S.tasks.filter(t => t.column === "progress").length} tasks running</small>`;
+  patch($("#iso-wb"), `📋 ${open} open board${open === 1 ? "" : "s"}<small>${S.tasks.filter(t => t.column === "progress").length} tasks running</small>`);
   renderIsoBeams();
 }
 function renderIsoBeams() {
@@ -1063,7 +1103,7 @@ function renderIsoBeams() {
     const color = to.m.color, mx = (x1 + x2) / 2, my = Math.min(y1, y2) - 70;
     out += `<path class="beam" style="color:${color}" stroke="${color}" d="M${x1},${y1} Q${mx},${my} ${x2},${y2}"/><circle cx="${x2}" cy="${y2}" r="4" fill="${color}"/>`;
   }
-  $("#iso-beams").innerHTML = out;
+  patch($("#iso-beams"), out);
 }
 function isoFit() {
   const wrap = $("#floor-wrap"), k = Math.max(.55, Math.min(1.25, (wrap.clientWidth - 8) / ISO_W));
@@ -1089,7 +1129,7 @@ function isoCard(key, e) {
       <div class="task"><span class="txt">${esc(s.title)}</span></div><div class="meta"><span>${esc(s.current || STATE_LABEL[s.state])}</span>${s.tokens?.total ? `<span>${mdl(s.tokens.model)} 🪙 ${fmtTok(s.tokens.total)}</span>` : ""}</div>`;
   }
   c.style.setProperty("--c", color);
-  c.innerHTML = html; c.style.display = "block";
+  patch(c, html); c.style.display = "block";
   c.style.left = Math.min(e.clientX + 16, innerWidth - 310) + "px"; c.style.top = Math.min(e.clientY + 16, innerHeight - 180) + "px";
 }
 
@@ -1107,7 +1147,7 @@ document.querySelectorAll(".viewtoggle button").forEach(b => b.addEventListener(
 function renderBeams() {
   const svg = $("#beams"), floor = $("#floor");
   const fr = floor.getBoundingClientRect();
-  svg.setAttribute("width", floor.scrollWidth); svg.setAttribute("height", floor.scrollHeight);
+  attr(svg, "width", floor.scrollWidth); attr(svg, "height", floor.scrollHeight);
   const center = el => { const r = el.getBoundingClientRect(); return [r.left - fr.left + r.width / 2, r.top - fr.top + 40]; };
   const pmEl = $('#z-pm [data-id="pm"]'), lounge = $("#z-sessions");
   let out = "";
@@ -1123,34 +1163,44 @@ function renderBeams() {
     out += `<path class="beam" style="color:${color}" stroke="${color}" d="M${x1},${y1} C${x1},${my} ${x2},${my} ${x2},${y2}"/>
             <circle cx="${x2}" cy="${y2}" r="4" fill="${color}"/>`;
   }
-  svg.innerHTML = out;
+  patch(svg, out);
 }
 
 /* ---------- drawer ---------- */
 let drawerKey = null, drawerInstance = null;
+let shown = null, asking = null;  // the last answer for the open drawer, and the request under way
 function openDrawer(key, instanceKey) {
   if (key !== drawerKey) { taskView = "overview"; routeFile = null; routeArea = null; openRuns.clear(); }
   drawerKey = key; drawerInstance = instanceKey || null;
-  selected = { id: key };
+  selected = { id: key }; shown = asking = null;
   $("#drawer").classList.add("open");
   renderDrawer(); render();
 }
-function closeDrawer() { $("#drawer").classList.remove("open"); drawerKey = null; selected = null; render(); }
+function closeDrawer() { $("#drawer").classList.remove("open"); drawerKey = null; selected = null; asking = null; render(); }
 document.addEventListener("keydown", e => { if (e.key === "Escape") closeDrawer(); });
 
 async function renderDrawer() {
   if (!drawerKey || !S) return;
-  if (drawerKey.startsWith("task:")) return renderTaskDrawer(drawerKey.slice(5));
-  const member = S.members.find(m => m.id === drawerKey);
-  let color, name, role, duty, inst, instances = [];
-  if (member) {
-    ({ color, name, role, duty } = member);
-    instances = member.instances;
-    const key = drawerInstance || instances[0]?.key;
-    inst = key ? await detail(key) : null;
-  } else {
-    inst = await detail(drawerInstance || drawerKey);
-    if (!inst) return;
+  const task = drawerKey.startsWith("task:"), member = S.members.find(m => m.id === drawerKey);
+  const key = task ? drawerKey : drawerInstance || (member ? member.instances[0]?.key : drawerKey);
+  const draw = data => task ? drawTask(drawerKey.slice(5), data) : drawAgent(data);
+  if (!key) { asking = null; return draw(null); }
+  if (shown?.key === key) draw(shown.data);
+  // an agent's detail changes only with its entry in the state; the state's lists are capped, so an old run can have none
+  const sig = JSON.stringify([...S.members.flatMap(m => m.instances), ...S.contractors, ...S.sessions].find(x => x.key === key));
+  if (asking?.key === key || (sig && shown?.key === key && shown.sig === sig)) return;
+  const mine = asking = { key };
+  let data = null;
+  try { const r = await get(task ? "/api/task?id=" + encodeURIComponent(drawerKey.slice(5)) : "/api/detail?key=" + encodeURIComponent(key)); data = r.ok ? await r.json() : null; } catch {}
+  if (asking !== mine) return;  // another drawer by now, or none
+  asking = null;
+  if (data) shown = { key, sig, data };
+  if (data || (member && shown?.key !== key)) draw(data);
+}
+function drawAgent(inst) {
+  const member = S.members.find(m => m.id === drawerKey), instances = member?.instances || [];
+  let { color, name, role, duty } = member || {};
+  if (!member) {
     const c = CONTRACTOR[inst.agentType];
     color = inst.kind === "main" ? "#e2e8f0" : (c ? c[2] : "#94a3b8");
     name = inst.kind === "main" ? (inst.agentType === "pm" ? pmName() : "Claude") : (c ? c[0] : inst.agentType);
@@ -1158,47 +1208,44 @@ async function renderDrawer() {
     duty = inst.title;
   }
   const st = inst?.state || "off";
-  const d = $("#drawer");
-  d.style.setProperty("--c", color);
-  $("#d-head").className = "dh s-" + st;
-  $("#d-head").innerHTML = `<div class="av">${botSVG(true)}</div>
+  attr($("#drawer"), "style", "--c:" + color);
+  attr($("#d-head"), "class", "dh s-" + st);
+  patch($("#d-head"), `<div class="av">${botSVG(true, "drawer")}</div>
     <div><h2>${esc(name)} <span class="pill s-${st}" style="font-size:11px;vertical-align:middle">${STATE_LABEL[st]}</span></h2><p>${esc(role)}</p><p style="color:var(--faint)">${esc(duty || "")}</p></div>
-    <button class="x" onclick="closeDrawer()">✕</button>`;
+    <button class="x" onclick="closeDrawer()">✕</button>`);
   let h = "";
   if (member?.knowledge) {
     const k = member.knowledge;
-    h += `<div class="sec"><h4>📚 Knowledge brief</h4><div class="box kv">
+    h += `<div class="sec" data-s="brief" data-of="${esc(member.id)}"><h4>📚 Knowledge brief</h4><div class="box kv">
       <span>File</span><span>${esc(k.file)}</span>
-      ${k.exists ? `<span>Size</span><span>${k.lines} lines · updated ${ago(k.updated)}</span><span>Field notes</span><span>${k.fieldNotes}</span><span>Source</span><span>${esc(k.header)}</span>`
+      ${k.exists ? `<span>Size</span><span>${k.lines} lines · updated ${age(k.updated)}</span><span>Field notes</span><span>${k.fieldNotes}</span><span>Source</span><span>${esc(k.header)}</span>`
                  : `<span>Status</span><span style="color:var(--thinking)">Not generated yet</span>`}
     </div></div>`;
   }
   if (instances.length > 1) {
-    h += `<div class="sec"><h4>Recent assignments</h4><div class="inst">${instances.map(i => `<button class="${i.key === inst?.key ? "on" : ""}" data-k="${esc(i.key)}" title="${esc(i.title)}">${STATE_LABEL[i.state]} · ${esc(i.title)}</button>`).join("")}</div></div>`;
+    h += `<div class="sec" data-s="recent"><h4>Recent assignments</h4><div class="inst">${instances.map(i => `<button class="${i.key === inst?.key ? "on" : ""}" data-k="${esc(i.key)}" title="${esc(i.title)}">${STATE_LABEL[i.state]} · ${esc(i.title)}</button>`).join("")}</div></div>`;
   }
   if (!inst) {
     h += `<div class="sec"><div class="box">${member?.id === "pm" ? `${esc(pmName())} isn't in a session yet. Start one with <code>${esc(PM_COMMAND)}</code>, describe what you need, and watch the team pick it up here.` : `No assignments in the time window. ${esc(pmName())} (or any Claude session) can assign work to this agent by name.`}</div></div>`;
   } else {
-    h += `<div class="sec"><h4>Now</h4><div class="box kv">
+    h += `<div data-of="${esc(inst.key)}"><div class="sec" data-s="now"><h4>Now</h4><div class="box kv">
       <span>Status</span><span>${STATE_LABEL[st]} · ${esc(inst.current || "—")}</span>
       <span>Project</span><span>${esc(inst.project)}</span>
       ${inst.assignedBy ? `<span>Assigned by</span><span>${esc(inst.assignedBy)}</span>` : ""}
-      <span>Last activity</span><span>${ago(inst.mtime)}</span></div>
+      <span>Last activity</span><span>${age(inst.mtime)}</span></div>
       <div style="margin-top:8px"><a class="brainlink" href="/brain#live=${encodeURIComponent(member ? member.id : inst.agentType)}">🧠 Watch in Brain</a></div></div>`;
     if (inst.tokens?.total) h += tokenSection(inst.tokens, member?.tokens && member.instances.length > 1 ? member.tokens : null);
-    if (inst.prompt) h += `<div class="sec"><h4>📋 Assignment</h4><div class="box pre">${esc(inst.prompt)}</div></div>`;
-    if (inst.report) h += `<div class="sec"><h4>🧾 Report ${chip(inst.reportStatus, "done")}</h4><div class="box pre">${esc(inst.report)}</div></div>`;
-    h += `<div class="sec"><h4>Activity</h4><ul class="tl">${[...(inst.events || [])].reverse().map(e => `
-      <li class="k-${e.kind}"><span class="tm">${hhmm(e.t)}</span><span class="ic">${KIND_ICON[e.kind] || "•"}</span><span class="tx">${esc(e.text)}</span></li>`).join("") || `<li><span></span><span></span><span class="tx">No activity yet.</span></li>`}</ul></div>`;
+    if (inst.prompt) h += `<div class="sec" data-s="prompt"><h4>📋 Assignment</h4><div class="box pre">${esc(inst.prompt)}</div></div>`;
+    if (inst.report) h += `<div class="sec" data-s="report"><h4>🧾 Report ${chip(inst.reportStatus, "done")}</h4><div class="box pre">${esc(inst.report)}</div></div>`;
+    h += `<div class="sec" data-s="activity"><h4>Activity</h4><ul class="tl">${[...(inst.events || [])].reverse().map(e => `
+      <li class="k-${e.kind}" data-t="${e.t}"><span class="tm">${hhmm(e.t)}</span><span class="ic">${KIND_ICON[e.kind] || "•"}</span><span class="tx">${esc(e.text)}</span></li>`).join("") || `<li><span></span><span></span><span class="tx">No activity yet.</span></li>`}</ul></div></div>`;
   }
-  const body = $("#d-body"), keep = body.scrollTop;
-  body.innerHTML = h;
-  body.scrollTop = keep;
-  body.querySelectorAll(".inst button").forEach(b => b.addEventListener("click", () => { drawerInstance = b.dataset.k; renderDrawer(); }));
+  patch($("#d-body"), h);
 }
+onClick("#d-body", ".inst button", b => { drawerInstance = b.dataset.k; renderDrawer(); });
 function tokenSection(t, all, title) {
   const parts = [["input", "Fresh input", "#f472b6"], ["cacheWrite", "Cache write", "#f59e0b"], ["cacheRead", "Cache read", "#38bdf8"], ["output", "Output", "#22c55e"]];
-  return `<div class="sec"><h4>${title || `🪙 Tokens ${mdl(t.model)}`}</h4><div class="box">
+  return `<div class="sec" data-s="tokens"><h4>${title || `🪙 Tokens ${mdl(t.model)}`}</h4><div class="box">
     <div class="tokbar">${parts.map(([k, , c]) => `<i style="width:${(100 * t[k] / t.total).toFixed(2)}%;background:${c}"></i>`).join("")}</div>
     <div class="kv" style="margin-top:8px">
       <span>Total</span><span class="tok"><b>${fmtTok(t.total)}</b> over ${t.turns} turns</span>
@@ -1208,9 +1255,6 @@ function tokenSection(t, all, title) {
       ${Object.keys(t.byModel).length > 1 ? `<span>By model</span><span>${Object.entries(t.byModel).map(([m, n]) => `${mdl(m)} ${fmtTok(n)}`).join(" ")}</span>` : ""}
       ${all ? `<span>All tasks</span><span class="tok">${fmtTok(all.total)} in the window</span>` : ""}
     </div></div></div>`;
-}
-async function detail(key) {
-  try { const r = await fetch("/api/detail?key=" + encodeURIComponent(key)); return r.ok ? await r.json() : null; } catch { return null; }
 }
 
 /* ---------- loop ---------- */
@@ -1254,7 +1298,7 @@ function applyUI(ui) {
 }
 function render() {
   if (!S) return;
-  $("#hint").innerHTML = `💬 Talk to ${esc(pmName())} (PM): run <code>${esc(PM_COMMAND)}</code> in a terminal`;
+  patch($("#hint"), `💬 Talk to ${esc(pmName())} (PM): run <code>${esc(PM_COMMAND)}</code> in a terminal`);
   renderTop(); renderBoard(); renderBoards(); renderFeed();
   if (view === "iso") renderIso();
   else { renderMembers(); renderContractors(); renderSessions(); requestAnimationFrame(renderBeams); }
@@ -1274,28 +1318,28 @@ function applyHelpers(h) {
 }
 async function tick() {
   try {
-    const r = await fetch("/api/state");
+    const r = await get("/api/state");
     S = await r.json(); lastOk = Date.now();
     applyHelpers(S.helpers);
     applyUI(S.ui);
     render();
     if (drawerKey) renderDrawer();
   } catch { /* server down */ }
+  ages();
   const live = $("#live");
   const stale = Date.now() - lastOk > 5000;
   live.classList.toggle("stale", stale);
-  live.querySelector("span").textContent = stale ? "disconnected — is aiset running?" : "live";
+  text($("span", live), stale ? "disconnected — is aiset running?" : "live");
 }
 window.addEventListener("resize", () => requestAnimationFrame(() => view === "iso" ? isoFit() : renderBeams()));
 setView(view);
 $("#floor-wrap").addEventListener("scroll", () => requestAnimationFrame(renderBeams));
-tick().then(() => {
+poll(tick, 1500).then(() => {
   const tab = location.hash.match(/tab=([^&]+)/);
   if (tab && UI?.tabs[decodeURIComponent(tab[1])] !== false) document.querySelector(`.tab[data-p="${CSS.escape(decodeURIComponent(tab[1]))}"]`)?.click();
   const m = location.hash.match(/open=([^&]+)/); if (m) openDrawer(decodeURIComponent(m[1]));
   if (/[#&]view=routes\b/.test(location.hash) && drawerKey?.startsWith("task:")) { taskView = "routes"; renderDrawer(); }
 });
-setInterval(tick, 1500);
 </script>
 </body>
 </html>
