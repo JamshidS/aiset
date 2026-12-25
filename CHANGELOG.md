@@ -9,8 +9,13 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 - `aiset run` reads numbered acceptance criteria from an issue with the full `extract_ac`: `AC-<n>:` lines, an "Acceptance criteria" section, or `- [ ]` task lists, in that order; code fences and HTML comments are skipped (#114).
 
+### Changed
+
+- The office and the Brain share one parsed copy of each transcript. Project folders of other workspaces are skipped before their file times and subagents are read. Transcripts older than both time windows are dropped from memory; a session stays while one of its subagents is newer (#33).
+
 ### Fixed
 
+- A transcript file rewritten shorter is read again from the start; before, the office kept its old activity and tokens and missed the new lines (#33).
 - Settings saves names, roles, duties, the team name and the PM command as you type them, without the whitespace around them, or refuses them and says which character or limit is the problem. Characters like `\` and `·` used to be removed, runs of spaces collapsed and long text cut, while the page said "Saved" (#25).
 - The office shows the PM command, and every page the team name, as stored. Quotes, backslashes, backticks and angle brackets used to be left out (#25).
 - Settings errors name the agent they are about (#25).
