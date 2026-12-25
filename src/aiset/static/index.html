@@ -709,7 +709,7 @@ function renderBoard() {
     return `<div class="col" data-col="${k}"><h3><span class="dot" style="background:${color}"></span>${label} · ${items.length}</h3>
       ${items.slice(0, k === "done" ? 12 : 30).map(t => { const [nm, c] = who(t.agent); return `
         <div class="tcard" style="--c:${c}" data-id="${esc(t.id)}" data-sub="${esc(t.subKey || "")}" data-agent="${esc(t.agent)}">
-          <div class="top"><b>${esc(nm)}</b> · ${esc(t.assignedBy.split(" · ")[0])} → ${age(t.t)} ${chip(t.reportStatus, k)}</div>
+          <div class="top"><b>${esc(nm)}</b> <span>· ${esc(t.assignedBy.split(" · ")[0])} → ${age(t.t)}</span> ${chip(t.reportStatus, k)}</div>
           <div class="d">${esc(t.description)}</div>
           ${t.model || t.tokens?.total ? `<div class="cur" title="${esc(t.modelReason ? "Model: " + t.modelReason : (t.modelRequested ? "" : "No model chosen by the lead (inherited)"))}">${mdl(t.model)}${t.modelRequested ? "" : ` <span style="color:var(--faint)">inherited</span>`} ${t.tokens?.total ? `<span class="tok" title="${esc(tokTitle(t.tokens))}">🪙 ${fmtTok(t.tokens.total)}${t.tokens.cost != null ? " · " + fmtCost(t.tokens.cost) : ""}</span>` : ""}${t.modelReason ? ` · ${esc(t.modelReason)}` : ""}</div>` : ""}
           ${k === "progress" && t.current ? `<div class="cur">${esc(t.current)}</div>` : ""}
@@ -784,7 +784,7 @@ function drawTask(id, t) {
   h += sec("📝 Episode", t.episode);
   patch($("#d-body"), taskBody(id, h));
 }
-onClick("#d-body", ".run", r => {
+onClick("#d-body", ".run[data-key]", r => {  // the "running" chip in a row has the class too
   const member = S.members.find(m => m.id === r.dataset.agent);
   openDrawer(member ? member.id : r.dataset.key, r.dataset.key);
 });
@@ -894,7 +894,7 @@ $("#d-body").addEventListener("toggle", ({ target: el }) => {
   if (el.open) openRuns.add(el.dataset.k); else openRuns.delete(el.dataset.k);
   if (openRuns.size === 0) openRuns.add("none");
 }, true);  // toggle doesn't bubble
-const redrawRoutes = () => renderTaskRoutes(drawerKey.slice(5));
+const redrawRoutes = () => { if (taskView === "routes" && drawerKey?.startsWith("task:")) renderTaskRoutes(drawerKey.slice(5)); };
 onClick("#d-body", ".fr", el => { routeFile = routeFile === el.dataset.p ? null : el.dataset.p; redrawRoutes(); });
 onClick("#d-body", ".areas button", el => { routeArea = el.dataset.a || null; redrawRoutes(); });
 onClick("#d-body", ".clr", (el, e) => { e.preventDefault(); routeFile = null; redrawRoutes(); });
