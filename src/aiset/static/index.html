@@ -164,6 +164,7 @@ body.v-iso #floor, body.v-classic #iso-wrap { display: none; }
 @keyframes pop { from { transform: scale(.94); opacity: .3; } to { transform: scale(1); opacity: 1; } }
 .bubble.iso-bubble.flash { animation: none; }
 .desk.s-off .bubble, .desk.s-idle .bubble { opacity: .5; }
+.desk.s-off .bubble { white-space: pre-wrap; }  /* the PM command, as stored */
 .plate { display: flex; align-items: center; gap: 8px; margin-top: 2px; }
 .plate .name { font-weight: 650; font-size: 14.5px; letter-spacing: -.01em; }
 .plate .role { color: var(--muted); font-size: 12px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0; }
@@ -234,6 +235,7 @@ body.v-iso #floor, body.v-classic #iso-wrap { display: none; }
 .sess-card .c { color: var(--muted); font-size: 11.5px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .sess-card > div { min-width: 0; flex: 1; }
 .empty { color: var(--faint); font-size: 12.5px; padding: 14px 6px; line-height: 1.55; }
+.empty code, .hint code, .box code { white-space: pre-wrap; }
 .empty code, .hint code { background: rgba(255,255,255,.06); border: 1px solid var(--room-line); padding: 1px 6px; border-radius: 5px; color: var(--text); font-family: var(--mono); font-size: 11.5px; }
 
 /* ---------- side panel ---------- */
@@ -458,6 +460,7 @@ body.no-lounge .room.pm { grid-column: span 12; }
 <script>
 const $ = (s, el = document) => el.querySelector(s);
 const esc = s => String(s ?? "").replace(/[&<>"']/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+const PM_COMMAND = $("#hint code").textContent;  // the server fills it in as HTML text; the script only reads it there
 const STATE_LABEL = { working: "Working", thinking: "Thinking", waiting: "Needs you", done: "Done", idle: "Idle", off: "Available" };
 const KIND_ICON = { read: "📖", edit: "✏️", search: "🔎", shell: "⌨️", test: "🧪", delegate: "📨", ask: "❓", handback: "📤", web: "🌐", tool: "🧰", say: "💬", you: "🧑", assignment: "📋" };
 const CONTRACTOR = { "Explore": ["Scout", "Explore agent", "#94a3b8"], "general-purpose": ["Gen", "General-purpose agent", "#a3a3a3"], "Plan": ["Archie", "Planning agent", "#c084fc"], "claude-code-guide": ["Guide", "Claude Code guide", "#fbbf24"], "statusline-setup": ["Stat", "Status line setup", "#a3a3a3"] };
@@ -565,7 +568,7 @@ function memberView(m) {
   const st = top ? top.state : "off";
   let bubble, task = "", meta = [];
   if (!top) {
-    bubble = m.id === "pm" ? "Ready when you are — run __PM_COMMAND__ to talk to me." : "At my desk, no assignments right now.";
+    bubble = m.id === "pm" ? `Ready when you are — run ${PM_COMMAND} to talk to me.` : "At my desk, no assignments right now.";
   } else {
     bubble = top.current || STATE_LABEL[st];
     task = m.id === "pm" ? top.title : top.title;
@@ -653,7 +656,7 @@ function chip(rs, col) {
 function renderBoard() {
   $("#n-board").textContent = S.tasks.filter(t => t.column !== "done").length;
   const el = $("#p-board");
-  if (!S.tasks.length) { el.innerHTML = `<div class="empty">No assignments yet. Ask ${esc(pmName())} for something with <code>__PM_COMMAND__</code> and the tasks she hands out will show up here.</div>`; return; }
+  if (!S.tasks.length) { el.innerHTML = `<div class="empty">No assignments yet. Ask ${esc(pmName())} for something with <code>${esc(PM_COMMAND)}</code> and the tasks she hands out will show up here.</div>`; return; }
   el.innerHTML = COLS.map(([k, label, color]) => {
     const items = S.tasks.filter(t => t.column === k);
     if (!items.length && k !== "progress") return "";
@@ -1178,7 +1181,7 @@ async function renderDrawer() {
     h += `<div class="sec"><h4>Recent assignments</h4><div class="inst">${instances.map(i => `<button class="${i.key === inst?.key ? "on" : ""}" data-k="${esc(i.key)}" title="${esc(i.title)}">${STATE_LABEL[i.state]} · ${esc(i.title)}</button>`).join("")}</div></div>`;
   }
   if (!inst) {
-    h += `<div class="sec"><div class="box">${member?.id === "pm" ? `${esc(pmName())} isn't in a session yet. Start one with <code>__PM_COMMAND__</code>, describe what you need, and watch the team pick it up here.` : `No assignments in the time window. ${esc(pmName())} (or any Claude session) can assign work to this agent by name.`}</div></div>`;
+    h += `<div class="sec"><div class="box">${member?.id === "pm" ? `${esc(pmName())} isn't in a session yet. Start one with <code>${esc(PM_COMMAND)}</code>, describe what you need, and watch the team pick it up here.` : `No assignments in the time window. ${esc(pmName())} (or any Claude session) can assign work to this agent by name.`}</div></div>`;
   } else {
     h += `<div class="sec"><h4>Now</h4><div class="box kv">
       <span>Status</span><span>${STATE_LABEL[st]} · ${esc(inst.current || "—")}</span>
@@ -1255,7 +1258,7 @@ function applyUI(ui) {
 }
 function render() {
   if (!S) return;
-  $("#hint").innerHTML = `💬 Talk to ${esc(pmName())} (PM): run <code>__PM_COMMAND__</code> in a terminal`;
+  $("#hint").innerHTML = `💬 Talk to ${esc(pmName())} (PM): run <code>${esc(PM_COMMAND)}</code> in a terminal`;
   renderTop(); renderBoard(); renderBoards(); renderFeed();
   if (view === "iso") renderIso();
   else { renderMembers(); renderContractors(); renderSessions(); requestAnimationFrame(renderBeams); }

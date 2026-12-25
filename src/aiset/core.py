@@ -214,6 +214,11 @@ class Transcript:
             st = os.stat(self.path)
         except OSError:
             return
+        if st.st_size < self.size:
+            # rewritten shorter, not appended to: start over as a new Transcript (the Office set the parent)
+            parent = self.parent
+            self.__init__(self.path, self.kind, self.project, self.meta)
+            self.parent = parent
         self.mtime = st.st_mtime
         if st.st_size == self.size:
             return
@@ -858,29 +863,52 @@ class Office:
     def __init__(self, roster, hours=12):
         self.roster = roster
         self.window = hours * 3600
-        self.transcripts = {}
+        self.transcripts = {}  # what this office has scanned; the Transcripts themselves are in the cache
+        self.cache, self.sharing = {}, [self]  # path -> Transcript, and the offices that share it
         self.history = None  # a longer-window Office, so a board's tokens include work older than the window
         self._history_scan = 0
         self.task_usage = {}
 
+    @property
+    def history(self):
+        return self._history
+
+    @history.setter
+    def history(self, other):
+        # both offices read the same files: share one cache, so each file is parsed once
+        # link once, before either office scans: a Transcript parsed earlier stays outside the shared cache
+        self._history = other
+        if other is not None:
+            other.sharing.append(self)
+            self.cache, self.sharing = other.cache, other.sharing
+
     def _get(self, path, kind, project, meta=None):
-        t = self.transcripts.get(path)
+        t = self.cache.get(path)
         if t is None:
-            t = self.transcripts[path] = Transcript(path, kind, project, meta)
+            t = self.cache[path] = Transcript(path, kind, project, meta)
+        self.transcripts[path] = t
         return t
 
     def scan(self):
         now = time.time()
+        longest = max(o.window for o in self.sharing)
         live = []
         for path in glob(os.path.join(PROJECTS, "*", "*.jsonl")):
+            if not workspace_project(os.path.basename(os.path.dirname(path))):
+                continue
             try:
                 mtime = os.path.getmtime(path)
                 subs = [(s, os.path.getmtime(s)) for s in glob(os.path.join(path[:-6], "subagents", "*.jsonl"))]
             except OSError:
                 continue
-            if now - max([mtime] + [m for _, m in subs]) > self.window:
-                continue
-            if not workspace_project(os.path.basename(os.path.dirname(path))):
+            newest = max([mtime] + [m for _, m in subs])
+            # outside every sharing office's window: let it go, so the cache doesn't only grow
+            for p, m in [(path, newest)] + subs:
+                if now - m > longest:
+                    self.cache.pop(p, None)
+                    for o in self.sharing:
+                        o.transcripts.pop(p, None)
+            if now - newest > self.window:
                 continue
             project = project_name(os.path.basename(os.path.dirname(path)))
             lead = self._get(path, "main", project)

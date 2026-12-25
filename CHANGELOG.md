@@ -18,10 +18,20 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 - New rosters pin a model per role: engineers `sonnet`, QA and the integration checker `haiku`; the PM keeps its session's model. Re-running `aiset-init` changes no existing member's model; it says which agents have none.
 - The nudge hook now runs for every tool and in the PM's file too. It blocks a whole-file read (Read without offset/limit, or a lone `cat`) of a file over the roster's `readCap` (default 32 KB) and any whole read of Claude Code session transcripts, with a reason that names the cheaper way (`teammap outline`, the brief's index, offset/limit, the handoff file). `"readCap": 0` / `"contextBudget": 0` turn those parts off.
 - Agent templates: the PM always passes a model for unpinned agents (`opus` only with a reason, never for reading), runs agents in the foreground instead of polling, reads handoffs instead of transcripts, keeps board files short and starts each task in a fresh session. Engineers, QA and the integration checker keep handoffs under ~40 lines, don't wait in `sleep`/`until` loops, and wrap up when the context note comes.
+- The office and the Brain share one parsed copy of each transcript. Project folders of other workspaces are skipped before their file times and subagents are read. Transcripts older than both time windows are dropped from memory; a session stays while one of its subagents is newer (#33).
 
 ### Security
 
 - `aiset skills add` rejects skill and connector names, and `--why` text, that could add keys to an agent file's YAML frontmatter (newlines, control characters, quotes, backslashes) or break the section aiset writes there (`<!--`, `-->`); syncing skips such entries already in `roster.json`. `add` and `remove` need `--workspace` when no workspace is found instead of using the most recent one.
+
+### Fixed
+
+- A transcript file rewritten shorter is read again from the start; before, the office kept its old activity and tokens and missed the new lines (#33).
+- Settings saves names, roles, duties, the team name and the PM command as you type them, without the whitespace around them, or refuses them and says which character or limit is the problem. Characters like `\` and `·` used to be removed, runs of spaces collapsed and long text cut, while the page said "Saved" (#25).
+- The office shows the PM command, and every page the team name, as stored. Quotes, backslashes, backticks and angle brackets used to be left out (#25).
+- Settings errors name the agent they are about (#25).
+- "Custom model id…" with an empty box no longer saves the agent as Default; the save is refused until you type an id or choose another model (#25).
+- Renaming an agent whose name contains `, the ` no longer leaves part of the old name in its file, and `{{...}}` in a name, role, duty or team name is plain text to `aiset-init` (#25).
 
 ## [0.3.2] - 2026-12-04
 
