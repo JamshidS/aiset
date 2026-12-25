@@ -163,11 +163,12 @@ document.body = document.children[0];
 document.activeElement = document.body;
 const window = { on: [], parentNode: null, addEventListener: Element.prototype.addEventListener };
 
+const errors = [];  // a listener that throws doesn't stop the page
 function fire(target, type, bubbles = true, more = {}) {
   const path = [], e = { type, target, preventDefault() {}, stopPropagation() { this.stopped = true; }, clientX: 0, clientY: 0, ...more };
   for (let n = target; n; n = n.parentNode) path.push(n);
   if (path[path.length - 1] === document) path.push(window);
-  const call = (n, capture) => n.on.filter(l => l.type === type && l.capture === capture).forEach(l => { if (!e.stopped) l.f.call(n, e); });
+  const call = (n, capture) => n.on.filter(l => l.type === type && l.capture === capture).forEach(l => { try { if (!e.stopped) l.f.call(n, e); } catch (err) { errors.push(String(err)); } });
   [...path].reverse().forEach(n => { if (n !== target) call(n, true); });
   call(target, true);
   for (const n of bubbles ? path : [target]) {
@@ -233,7 +234,7 @@ const label = n => n.nodeType === 1 ? `${n.nodeName.toLowerCase()}${n.id ? "#" +
 const during = async f => { writes.length = 0; await f(); return writes.filter(w => !/^\d+[smhd]( ago)?$/.test(w.node.textContent)).map(w => w.what + " " + label(w.node)); };
 const start = async () => { vm.runInContext(html.split("<script>")[1].split("</script>")[0], page); await settle(); };
 
-const steer = { $, $$, see, click, show, during, start, pass, serve, held, requests, asked, answer, fire, settle, writes, label, given };
+const steer = { $, $$, see, click, show, during, start, pass, serve, held, requests, asked, answer, fire, settle, errors, given };
 new (Object.getPrototypeOf(async function () {}).constructor)(...Object.keys(steer), scenario)(...Object.values(steer))
   .then(out => fs.writeFileSync(process.argv[3], JSON.stringify(out)), e => { console.error(e); process.exit(1); });
 """
@@ -286,8 +287,8 @@ def office():
         "feed": [feed_line(2), feed_line(1, "/p/q1", "qa")], "boards": [{"status": "open"}], "pmTasks": [pm_task("T-1", "First"), pm_task("T-2", "Second")],
     }
     usage = {"tokens": TOKENS, "agents": [{"agent": "backend", "runs": 2, "tokens": TOKENS}],
-             "runs": [{"key": k, "agent": "backend", "lead": False, "description": d, "t": NOW - 7200, "state": "done", "reportStatus": "done", "tokens": TOKENS}
-                      for k, d in (("/p/b1", "Cart"), ("/p/b2", "Login"))]}
+             "runs": [{"key": k, "agent": "backend", "lead": False, "description": d, "t": NOW - 7200, "state": st, "reportStatus": rs, "tokens": TOKENS}
+                      for k, d, st, rs in (("/p/b1", "Cart", "working", None), ("/p/b2", "Login", "done", "done"))]}
     tasks = {i: {"id": i, "title": t, "status": "open", "hasBoard": True, "hasEpisode": False, "usage": usage, "episode": "",
                  "board": {"brief": f"Brief of {i}", "contract": "", "handoffs": {}, "log": "started"}} for i, t in (("T-1", "First"), ("T-2", "Second"))}
     steps = [{"t": NOW - 7000, "kind": "read", "area": "api", "path": "api/a.py", "text": "Reading a.py"},
@@ -381,6 +382,11 @@ class OfficePageTest(PageTest):
             """, state)
         self.assertEqual(out, [["1d ago,5s ago", "5s ago", "5s ago", "5s ago"], ["1d ago,35s ago", "35s ago", "35s ago", "35s ago"], True])
 
+    def test_a_card_keeps_its_age_in_the_line_of_text(self):
+        """.top is a flex row: as an item of its own the age would be spaced and wrapped apart from the text."""
+        out = self.run_page("""await start(); return [$$(".tcard .top > time").length, $$(".tcard .top").map(t => t.textContent.trim())];""", office())
+        self.assertEqual(out, [0, ["Emre · Deniz (PM) → 2h ago running", "Ada · Deniz (PM) → 2h ago running", "Emre · Deniz (PM) → 2h ago"]])
+
     def test_an_activity_line_leaves_the_other_sections(self):
         state = office()
         more = copy.deepcopy(state)
@@ -438,9 +444,23 @@ class OfficePageTest(PageTest):
             {CLASSIC} await open(".sess-card .t"); await open('.desk[data-id="pm"] .name');
             await click(".bcard .d"); await open('.run[data-key="/p/b2"] .s');
             out.push(see("#d-body .inst .on"));
+            await click(".bcard .d"); await open(".run .chip.run"); out.push(see("#d-body .inst .on"));
             return out;
             """, office())
-        self.assertEqual(out, [["Ada Thinking", 1], ["backend Working", 1], ["Archie Working", 1], ["Claude Working", 1], ["Deniz Working", 1], ["Emre Done", 1], "Done · Login"])
+        self.assertEqual(out, [["Ada Thinking", 1], ["backend Working", 1], ["Archie Working", 1], ["Claude Working", 1], ["Deniz Working", 1], ["Emre Done", 1], "Done · Login",
+                               ["Emre Working", 1], "Working · Cart"])
+
+    def test_a_click_in_routes_that_are_no_longer_open_does_nothing(self):
+        ways = {"closed": 'await click("#d-head .x");', "an agent opened": "held.add('/api/detail'); await click('.iso-plate[data-key=\"backend\"]');",
+                "another task opened": "held.add('/api/task'); await click('.bcard[data-id=\"T-2\"]');"}
+        for name, leave in ways.items():
+            with self.subTest(name):
+                out = self.run_page(f"""
+                    await start(); {DRAWERS["task routes"][0]} {leave} requests.length = 0;
+                    const wrote = await during(async () => {{ for (const sel of [".rs", ".fr", '.areas [data-a="api"]']) await click("#d-body " + sel); }});
+                    return {{ wrote, errors, asked: requests.length, title: see("#d-head h2") }};
+                    """, office())
+                self.assertEqual(out, {"wrote": [], "errors": [], "asked": 0, "title": "First"})
 
     def test_the_drawer_shows_the_one_opened_last(self):
         """Each case: what is clicked, and the order the requests are answered in."""
