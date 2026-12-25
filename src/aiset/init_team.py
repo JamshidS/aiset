@@ -436,7 +436,10 @@ def main():
     ap = argparse.ArgumentParser(description="Set up an AI team inside a folder of repositories.")
     from . import __version__
     ap.add_argument("--version", action="version", version="aiset-init " + __version__)
-    ap.add_argument("folder")
+    action = ap.add_mutually_exclusive_group(required=True)
+    action.add_argument("folder", nargs="?")
+    action.add_argument("--list", action="store_true", help="list registered teams and folders, newest first")
+    action.add_argument("--forget", metavar="TEAM", help="remove a registration and its generated launcher")
     ap.add_argument("--team", help="team name shown in the office (default: folder name)")
     ap.add_argument("--force", action="store_true", help="overwrite agent files even if you edited them")
     ap.add_argument("--group", choices=("repo", "stack"), help="one engineer per repo, or per stack (default: stack above 12 services)")
@@ -445,6 +448,21 @@ def main():
     ap.add_argument("--no-nudge", action="store_true",
                     help="don't add the hook that points agents' greps at teammap (kept in roster.json as \"nudge\": false)")
     args = ap.parse_args()
+    if args.list:
+        teams = registry.workspaces()
+        if not teams:
+            print("No registered teams.")
+        for team in teams:
+            print(f"{team.get('team', '')}\t{team['path']}")
+        return
+    if args.forget is not None:
+        try:
+            registry.forget(args.forget)
+        except (ValueError, OSError) as e:
+            ap.error(str(e))
+        print(f"Forgot {args.forget}. Workspace files are unchanged.")
+        return
+
     ws = os.path.abspath(args.folder)
     scanned = repos = scan(ws)
     if not repos:

@@ -54,6 +54,68 @@ class RegistryTest(unittest.TestCase):
         os.remove(os.path.join(ws, ".claude", "team", "roster.json"))
         self.assertEqual(registry.workspaces(), [])
 
+    def run_init(self, *args):
+        script = os.path.join(os.path.dirname(registry.__file__), "init_team.py")
+        env = dict(os.environ, PATH=self.root)
+        return subprocess.run([sys.executable, script, *args], env=env, cwd=self.root,
+                              capture_output=True, text=True, encoding="utf-8", check=False)
+
+    def test_list_registered_teams_newest_first(self):
+        self.assertIn("No registered teams", self.run_init("--list").stdout)
+        older = make_workspace(self.root, "older")
+        newer = make_workspace(self.root, "newer")
+        registry.register("Old team", older)
+        registry.register("New team", newer)
+        result = self.run_init("--list")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(result.stdout.splitlines(), [f"New team\t{newer}", f"Old team\t{older}"])
+
+    def test_forget_removes_only_the_registration_and_its_launcher(self):
+        ws = make_workspace(self.root, "shop")
+        blog = make_workspace(self.root, "blog")
+        registry.register("My Shop", ws)
+        registry.register("Blog", blog)
+        launcher = registry.write_launcher("My Shop", ws, os.path.join(registry.home(), "bin"))
+        result = self.run_init("--forget", "my-shop")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertFalse(os.path.exists(launcher))
+        self.assertIsNone(registry.lookup("My Shop"))
+        self.assertEqual(registry.lookup("Blog"), blog)
+        self.assertEqual(registry.enclosing(ws), ws)
+
+    def test_forget_keeps_foreign_command_and_rejects_unknown_team(self):
+        registry.register("Shop", make_workspace(self.root, "shop"))
+        folder = os.path.join(registry.home(), "bin")
+        os.makedirs(folder)
+        path = os.path.join(folder, "shop-pm.cmd" if os.name == "nt" else "shop-pm")
+        with open(path, "w") as f:
+            f.write("another program")
+        self.assertNotEqual(self.run_init("--forget", "unknown").returncode, 0)
+        self.assertIsNotNone(registry.lookup("Shop"))
+        self.assertEqual(self.run_init("--forget", "SHOP").returncode, 0)
+        self.assertIsNone(registry.lookup("Shop"))
+        with open(path) as f:
+            self.assertEqual(f.read(), "another program")
+
+    def test_forget_rejects_an_ambiguous_name(self):
+        for folder in ("first", "second"):
+            registry.register("Shop", make_workspace(self.root, folder))
+        self.assertNotEqual(self.run_init("--forget", "shop").returncode, 0)
+        self.assertEqual(len(registry.workspaces()), 2)
+
+    def test_forget_keeps_shared_launcher_and_unavailable_registration(self):
+        first = make_workspace(self.root, "first")
+        second = make_workspace(self.root, "second")
+        registry.register("My Shop", first)
+        registry.register("My.Shop", second)
+        launcher = registry.write_launcher("My.Shop", second, os.path.join(registry.home(), "bin"))
+        roster = os.path.join(second, ".claude", "team", "roster.json")
+        os.rename(roster, roster + ".bak")
+        self.assertEqual(self.run_init("--forget", "My Shop").returncode, 0)
+        os.rename(roster + ".bak", roster)
+        self.assertEqual(registry.lookup("My.Shop"), second)
+        self.assertTrue(os.path.isfile(launcher))
+
     def test_enclosing_walks_up(self):
         ws = make_workspace(self.root, "shop")
         deep = os.path.join(ws, "api", "app")
