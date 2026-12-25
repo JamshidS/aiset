@@ -3,6 +3,7 @@ import json
 import os
 import sys
 import tempfile
+import time
 import unittest
 from unittest import mock
 from datetime import datetime, timezone
@@ -363,12 +364,167 @@ class TranscriptRefreshTest(unittest.TestCase):
         self.assertIn("Reading tail.py", texts)
         self.assertEqual(transcript.offset, os.path.getsize(self.path))
 
+    def test_file_rewritten_shorter_is_read_again_from_the_start(self):
+        self.write(assistant("m1", 10, read_call("t1", "/repo/old.py")) + assistant("m2", 20) + assistant("m3", 30), "w")
+        transcript = self.transcript()
+        transcript.parent = parent = Transcript(self.path + ".lead", "main", "synthetic-project")
+        old_size = os.path.getsize(self.path)
+
+        self.write(assistant("n1", 7), "w")
+        self.assertLess(os.path.getsize(self.path), old_size)
+        transcript.refresh()
+
+        fresh = self.transcript()
+        fresh.parent = parent  # set by the Office, not read from the file
+        self.assertEqual(vars(transcript), vars(fresh))
+        self.assertEqual(transcript.totals["output"], 7)
+        self.assertEqual([e["text"] for e in transcript.events], ["reply n1"])
+        self.assertEqual(dict(transcript.files), {})
+
+    def test_rewrite_ending_inside_an_unfinished_last_line_is_read_again(self):
+        self.write(assistant("m1", 10) + assistant("m2", 20) + assistant("m3", 30)[:-1], "w")
+        transcript = self.transcript()
+        offset, size = transcript.offset, transcript.size
+        self.assertLess(offset, size)
+
+        # one different line that ends past what was parsed but before the old end of the file
+        pad = offset + 10 - len(assistant("n1", 7, [{"type": "text", "text": ""}]).encode("utf-8"))
+        self.write(assistant("n1", 7, [{"type": "text", "text": "x" * pad}]), "w")
+        self.assertTrue(offset < os.path.getsize(self.path) < size)
+        transcript.refresh()
+
+        self.assertEqual(vars(transcript), vars(self.transcript()))
+        self.assertEqual(transcript.totals["output"], 7)
+
+    def test_subagent_rewritten_shorter_keeps_its_meta(self):
+        meta = {"agentType": "reviewer", "description": "Review the diff", "toolUseId": "toolu_1"}
+        self.write(assistant("m1", 10) + assistant("m2", 20), "w")
+        transcript = Transcript(self.path, "sub", "synthetic-project", meta)
+        transcript.refresh()
+
+        self.write(assistant("n1", 7), "w")
+        transcript.refresh()
+
+        fresh = Transcript(self.path, "sub", "synthetic-project", meta)
+        fresh.refresh()
+        self.assertEqual(vars(transcript), vars(fresh))
+        self.assertEqual((transcript.agent_type, transcript.title), ("reviewer", "Review the diff"))
+
     def test_missing_file_is_ignored(self):
         transcript = Transcript(self.path, "main", "synthetic-project")
         transcript.refresh()
         self.assertEqual((transcript.offset, transcript.size), (0, -1))
         self.assertEqual(len(transcript.events), 0)
         self.assertEqual(transcript.totals, {})
+
+
+ROSTER = {"members": []}
+
+
+class OfficeScanTest(unittest.TestCase):
+    """Office.scan over a synthetic ~/.claude/projects, for the workspace whose folder slug is "ws"."""
+
+    def setUp(self):
+        temp_dir = tempfile.TemporaryDirectory()
+        self.addCleanup(temp_dir.cleanup)
+        self.projects = temp_dir.name
+        for name, value in (("PROJECTS", self.projects), ("WS_SLUG", "ws")):
+            patcher = mock.patch.object(core, name, value)
+            patcher.start()
+            self.addCleanup(patcher.stop)
+
+    def age(self, path, seconds):
+        when = time.time() - seconds
+        os.utime(path, (when, when))
+
+    def write(self, path, name, age):
+        os.makedirs(os.path.dirname(path), exist_ok=True)
+        with open(path, "w", encoding="utf-8", newline="\n") as f:
+            f.write(assistant(name, 1))
+        self.age(path, age)
+        return path
+
+    def session(self, folder, name, age):
+        return self.write(os.path.join(self.projects, folder, name + ".jsonl"), name, age)
+
+    def sub(self, lead, name, age):
+        return self.write(os.path.join(lead[:-6], "subagents", name + ".jsonl"), name, age)
+
+    def offices(self, hours=1, days=2):
+        office, brain = core.Office(ROSTER, hours), core.Office(ROSTER, days * 24)
+        office.history = brain  # as server.main links them
+        return office, brain
+
+    def test_other_workspaces_are_skipped_before_stat_and_subagent_glob(self):
+        mine = self.session("ws", "mine", 60)
+        sub = self.sub(mine, "agent-a", 60)
+        theirs = self.session("other", "theirs", 60)
+        self.sub(theirs, "agent-b", 60)
+        stats, globs = [], []
+        getmtime, glob = os.path.getmtime, core.glob
+        with mock.patch.object(core.os.path, "getmtime", side_effect=lambda p: stats.append(p) or getmtime(p)), \
+                mock.patch.object(core, "glob", side_effect=lambda pattern: globs.append(pattern) or glob(pattern)):
+            live = core.Office(ROSTER, 1).scan()
+        self.assertEqual([t.path for t in live], [mine, sub])
+        other = os.path.join(self.projects, "other", "")
+        self.assertEqual([p for p in stats + globs if p.startswith(other)], [])
+
+    def test_both_offices_resolve_a_file_to_one_transcript(self):
+        office, brain = self.offices()
+        lead = self.session("ws", "lead", 60)
+        sub = self.sub(lead, "agent-a", 60)
+        office.scan()
+        brain.scan()
+        self.assertIs(brain.transcripts[lead], office.transcripts[lead])
+        self.assertIs(brain.transcripts[sub], office.transcripts[sub])
+        self.assertIs(brain.transcripts[sub].parent, brain.transcripts[lead])
+
+    def test_scan_evicts_only_what_every_sharing_window_has_left(self):
+        office, brain = self.offices(hours=1, days=2)
+        live = self.session("ws", "live", 60)
+        aged_sub = self.sub(live, "agent-old", 86400)  # a finished subagent of a session still running
+        older = self.session("ws", "older", 86400)  # inside the two-day window only
+        gone = self.session("ws", "gone", 86400)
+        gone_sub = self.sub(gone, "agent-g", 86400)
+        busy = self.session("ws", "busy", 3 * 86400)  # an old lead whose subagent is still working
+        busy_sub = self.sub(busy, "agent-b", 60)
+        office.scan()
+        brain.scan()
+        kept_older, kept_busy, old_gone = brain.transcripts[older], brain.transcripts[busy], brain.transcripts[gone]
+        old_aged_sub = brain.transcripts[aged_sub]
+        office.scan()  # the shorter window keeps a subagent that is still inside the Brain's window
+        self.assertIs(brain.transcripts.get(aged_sub), old_aged_sub)
+
+        self.age(gone, 3 * 86400)
+        self.age(gone_sub, 3 * 86400)
+        self.age(aged_sub, 3 * 86400)
+        shown = [t.path for t in office.scan()]  # the shorter window scans first
+        for o in (office, brain):
+            self.assertNotIn(gone, o.transcripts)
+            self.assertNotIn(gone_sub, o.transcripts)
+            self.assertNotIn(aged_sub, o.transcripts)
+        self.assertIs(brain.transcripts.get(older), kept_older)
+        self.assertIs(brain.transcripts.get(busy), kept_busy)
+        self.assertNotIn(older, office.transcripts)
+        self.assertEqual(sorted(shown), sorted([live, busy, busy_sub]))
+
+        # the windows can change at runtime: the Brain's window is now the shorter one
+        office.window, brain.window = 2 * 86400, 3600
+        brain.scan()
+        self.assertIs(brain.transcripts.get(older), kept_older)
+        self.assertIs(brain.transcripts.get(busy), kept_busy)
+
+        # an evicted transcript that comes back is read again from the start
+        for path in (gone, aged_sub):
+            with open(path, "a", encoding="utf-8", newline="\n") as f:
+                f.write(assistant("again", 5))
+        office.scan()
+        self.assertIsNot(office.transcripts[aged_sub], old_aged_sub)
+        again = office.transcripts[gone]
+        self.assertIsNot(again, old_gone)
+        fresh = Transcript(gone, "main", "ws")
+        fresh.refresh()
+        self.assertEqual(vars(again), vars(fresh))
 
 
 if __name__ == "__main__":
