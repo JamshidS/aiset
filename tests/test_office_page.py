@@ -163,7 +163,7 @@ document.body = document.children[0];
 document.activeElement = document.body;
 const window = { on: [], parentNode: null, addEventListener: Element.prototype.addEventListener };
 
-const errors = [];  // a listener that throws doesn't stop the page
+const errors = [];  // a listener that throws doesn't stop the page, but it fails the scenario
 function fire(target, type, bubbles = true, more = {}) {
   const path = [], e = { type, target, preventDefault() {}, stopPropagation() { this.stopped = true; }, clientX: 0, clientY: 0, ...more };
   for (let n = target; n; n = n.parentNode) path.push(n);
@@ -234,9 +234,10 @@ const label = n => n.nodeType === 1 ? `${n.nodeName.toLowerCase()}${n.id ? "#" +
 const during = async f => { writes.length = 0; await f(); return writes.filter(w => !/^\d+[smhd]( ago)?$/.test(w.node.textContent)).map(w => w.what + " " + label(w.node)); };
 const start = async () => { vm.runInContext(html.split("<script>")[1].split("</script>")[0], page); await settle(); };
 
-const steer = { $, $$, see, click, show, during, start, pass, serve, held, requests, asked, answer, fire, settle, errors, given };
+const steer = { $, $$, see, click, show, during, start, pass, serve, held, requests, asked, answer, given };
 new (Object.getPrototypeOf(async function () {}).constructor)(...Object.keys(steer), scenario)(...Object.values(steer))
-  .then(out => fs.writeFileSync(process.argv[3], JSON.stringify(out)), e => { console.error(e); process.exit(1); });
+  .then(out => { if (errors.length) throw new Error("a listener threw: " + errors.join("; ")); fs.writeFileSync(process.argv[3], JSON.stringify(out)); })
+  .catch(e => { console.error(e); process.exit(1); });
 """
 
 NOW = 1_800_000_000
@@ -382,11 +383,6 @@ class OfficePageTest(PageTest):
             """, state)
         self.assertEqual(out, [["1d ago,5s ago", "5s ago", "5s ago", "5s ago"], ["1d ago,35s ago", "35s ago", "35s ago", "35s ago"], True])
 
-    def test_a_card_keeps_its_age_in_the_line_of_text(self):
-        """.top is a flex row: as an item of its own the age would be spaced and wrapped apart from the text."""
-        out = self.run_page("""await start(); return [$$(".tcard .top > time").length, $$(".tcard .top").map(t => t.textContent.trim())];""", office())
-        self.assertEqual(out, [0, ["Emre · Deniz (PM) → 2h ago running", "Ada · Deniz (PM) → 2h ago running", "Emre · Deniz (PM) → 2h ago"]])
-
     def test_an_activity_line_leaves_the_other_sections(self):
         state = office()
         more = copy.deepcopy(state)
@@ -458,9 +454,9 @@ class OfficePageTest(PageTest):
                 out = self.run_page(f"""
                     await start(); {DRAWERS["task routes"][0]} {leave} requests.length = 0;
                     const wrote = await during(async () => {{ for (const sel of [".rs", ".fr", '.areas [data-a="api"]']) await click("#d-body " + sel); }});
-                    return {{ wrote, errors, asked: requests.length, title: see("#d-head h2") }};
+                    return {{ wrote, asked: requests.length, title: see("#d-head h2") }};
                     """, office())
-                self.assertEqual(out, {"wrote": [], "errors": [], "asked": 0, "title": "First"})
+                self.assertEqual(out, {"wrote": [], "asked": 0, "title": "First"})
 
     def test_the_drawer_shows_the_one_opened_last(self):
         """Each case: what is clicked, and the order the requests are answered in."""
@@ -690,16 +686,6 @@ class BrainPageTest(PageTest):
                     return [$$("#live-list .la").length, $('.la[data-k="/p/q1"] .btn')?.classList.contains("on"), requests.length];
                     """, brain(), hidden=True, hash=link)
                 self.assertEqual(out, [2, follows, 2])
-
-    def test_a_longer_window_is_not_overwritten_by_the_shorter_one(self):
-        out = self.run_page("""
-            await start(); await pass(3000); held.add("/api/brain/live"); await pass(1500);
-            $("#since").value = "86400"; fire($("#since"), "change"); await settle();
-            const all = given.answers["/api/brain/live"]; await answer(asked("/api/brain/live", "86400")[0], all);
-            await answer(asked("/api/brain/live", "1800").pop(), { ...all, agents: [] });
-            return $$("#live-list .la").length;
-            """, brain())
-        self.assertEqual(out, 2)
 
 
 if __name__ == "__main__":

@@ -504,9 +504,8 @@ async function loadLive() {
   if (!G) return;
   if (TASK && Date.now() - taskLoaded < 20000) return;
   let data;
-  const asked = since;
   try { const r = await get(TASK ? "/api/brain/task?id=" + encodeURIComponent(TASK) : "/api/brain/live?since=" + since); data = await r.json(); } catch { return; }
-  if (!data || asked !== since) return;  // another window was chosen meanwhile
+  if (!data) return;
   const first = TASK && !taskLoaded;
   if (TASK) taskLoaded = Date.now();
   LIVE = data;
