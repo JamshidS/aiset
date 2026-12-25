@@ -62,8 +62,9 @@ def sync(roster):
             continue
         with open(path, encoding="utf-8", errors="surrogateescape") as f:
             text = f.read()
+        old = re.search(r'^description: "([^"·]+?) · ', text, re.M)  # the name itself may contain ", the "
         new = re.sub(r'^(description: ")[^"·]+?( · )', lambda x: x.group(1) + m["name"] + x.group(2), text, count=1, flags=re.M)
-        new = re.sub(r"(You are \*\*).+?(, the )", lambda x: x.group(1) + m["name"] + x.group(2), new, count=1)
+        new = re.sub(r"(You are \*\*)(?:%s|.+?)(, the )" % (re.escape(old.group(1)) if old else ".+?"), lambda x: x.group(1) + m["name"] + x.group(2), new, count=1)
         new = set_model(new, m.get("model"))
         if new != text:
             write_text_atomic(path, new, errors="surrogateescape", newline="\n")

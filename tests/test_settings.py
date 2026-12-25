@@ -1,13 +1,17 @@
 """Settings: models chosen per agent reach the agent files, roster edits are validated, office options merge."""
 import json
 import os
+import re
+import shutil
+import subprocess
 import sys
 import tempfile
 import unittest
+import unittest.mock
 
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "src"))
 
-from aiset import settings, sync_names  # noqa: E402
+from aiset import init_team, server, settings, sync_names, workspace  # noqa: E402
 
 AGENT = """---
 name: backend
@@ -35,6 +39,22 @@ ROSTER = {"team": "Shop", "members": [
     {"id": "pm", "name": "Deniz", "role": "Project Manager", "zone": "pm", "color": "#ec4899", "duty": "Plans."},
     {"id": "backend", "name": "Emre", "role": "Backend Engineer", "zone": "eng", "color": "#22c55e", "duty": "APIs.", "repos": ["api"]},
 ]}
+
+# what each text field refuses besides control characters, and its limit
+REFUSED = {"team": '"\\`<>|*', "pmCommand": "", "name": '"\\`<>|*·', "role": '"\\`<>|*', "duty": "|<"}
+LIMITS = {"team": 60, "pmCommand": 160, "name": 40, "role": 60, "duty": 400}
+LABELS = {"team": "Team name", "pmCommand": "PM command", "name": "Emre: name", "role": "Emre: role", "duty": "Emre: duty"}
+CONTROL = {*range(0x20), *range(0x7f, 0xa0), 0x2028, 0x2029, 0xd800, 0xdfff, 0xfffe, 0xffff}
+CHARS = [chr(i) for i in (*range(0x250), 0x1680, *range(0x2000, 0x200c), 0x2028, 0x2029, 0x202e, 0x202f, 0x205f, 0x3000, 0xd800, 0xdfff, 0xfeff, 0xfffe, 0xffff, 0x1f600)]
+PHRASES = ["Front-end · React", "Bo, the Great", "{{HOOKS}}", "{{NO_SUCH}}", "${x} $& \x27 %s --> #{y}", "- a: [b], {c} & d's"]
+
+
+def edit(field, value):
+    return {field: value} if field in ("team", "pmCommand") else {"members": [{"id": "backend", field: value}]}
+
+
+def stored(roster, field):
+    return roster[field] if field in ("team", "pmCommand") else roster["members"][1][field]
 
 
 class ModelLineTest(unittest.TestCase):
@@ -89,8 +109,8 @@ class SyncTest(unittest.TestCase):
 
 class RosterEditTest(unittest.TestCase):
     def test_only_known_fields_change(self):
-        out = settings.apply_roster(ROSTER, {"team": " New  team ", "members": [{"id": "backend", "color": "#AABBCC", "repos": ["x"], "zone": "qa"}]})
-        self.assertEqual(out["team"], "New team")
+        out = settings.apply_roster(ROSTER, {"team": " New  team\n", "members": [{"id": "backend", "color": "#AABBCC", "repos": ["x"], "zone": "qa"}]})
+        self.assertEqual(out["team"], "New  team")
         be = out["members"][1]
         self.assertEqual((be["color"], be["repos"], be["zone"]), ("#aabbcc", ["api"], "eng"))
         self.assertEqual(ROSTER["team"], "Shop")  # the original is untouched
@@ -118,10 +138,261 @@ class RosterEditTest(unittest.TestCase):
             with self.assertRaises(ValueError, msg=str(edit)):
                 settings.apply_roster(ROSTER, edit)
 
-    def test_text_that_would_break_the_agent_files_is_dropped(self):
-        out = settings.apply_roster(ROSTER, {"members": [{"id": "backend", "name": 'Em"re\n*x*', "role": "A · B"}]})
-        self.assertEqual(out["members"][1]["name"], "Emre x")
-        self.assertEqual(out["members"][1]["role"], "A B")
+    def refusal(self, change, roster=ROSTER):
+        with self.assertRaises(ValueError, msg=str(change)) as caught:
+            settings.apply_roster(roster, change)
+        return str(caught.exception)
+
+    def test_text_is_stored_as_sent_or_refused(self):
+        for field in REFUSED:
+            for c in CHARS:
+                value = f"a  {c}b{c}"  # a character at the end may be whitespace, which is trimmed
+                with self.subTest(field=field, char=ascii(c)):
+                    if c in REFUSED[field] or ord(c) in CONTROL:
+                        message = self.refusal(edit(field, value))
+                        self.assertTrue(message.startswith(f"{LABELS[field]} can't contain "), message)
+                        self.assertIn(f"U+{ord(c):04X}" if ord(c) in CONTROL else c, message.split("can't contain ")[1])
+                    else:
+                        self.assertEqual(stored(settings.apply_roster(ROSTER, edit(field, value)), field), value.strip().strip("\ufeff"))
+            for value in PHRASES:
+                with self.subTest(field=field, value=value):
+                    if set(value) & set(REFUSED[field]):
+                        self.refusal(edit(field, value))
+                    else:
+                        self.assertEqual(stored(settings.apply_roster(ROSTER, edit(field, value)), field), value)
+
+    def test_every_refused_character_is_named(self):
+        message = self.refusal(edit("role", 'a|b*c\nd|'))
+        self.assertTrue(message.startswith("Emre: role can't contain | * U+000A"), message)
+
+    def test_windows_pm_commands_survive(self):
+        for command in (r"C:\tools\claude.exe --agent pm", r'"C:\Program Files\x\claude.exe" --agent pm', "a | b > `c` && 'd' * < e"):
+            self.assertEqual(settings.apply_roster(ROSTER, {"pmCommand": command})["pmCommand"], command)
+
+    def test_too_long_empty_or_not_text_is_refused(self):
+        for field, limit in LIMITS.items():
+            with self.subTest(field=field):
+                longest = "😀" * limit  # counted in characters, not in bytes or UTF-16 units
+                self.assertEqual(stored(settings.apply_roster(ROSTER, edit(field, longest)), field), longest)
+                message = self.refusal(edit(field, longest + "x"))
+                self.assertTrue(message.startswith(LABELS[field]), message)
+                self.assertIn(str(limit), message)
+                for empty in ("", " \n\t ", "\ufeff", "\xa0"):
+                    self.assertEqual(self.refusal(edit(field, empty)), f"{LABELS[field]} can't be empty")
+                for other in (None, 0, 5, True, ["a"], {"a": 1}):
+                    self.assertTrue(self.refusal(edit(field, other)).startswith(LABELS[field]))
+
+    def test_errors_name_the_agent_as_it_is_stored(self):
+        for bad in ({"role": ""}, {"duty": "a|b"}, {"color": "red"}, {"model": "no spaces"}):
+            with self.subTest(bad=bad):
+                self.assertTrue(self.refusal({"members": [{"id": "backend", "name": "Ali", **bad}]}).startswith("Emre: "))
+                self.assertTrue(self.refusal({"members": [{"id": "backend", "name": "Ali"}, {"id": "backend", **bad}]}).startswith("Emre: "))
+        self.assertTrue(self.refusal({"members": [{"id": "backend", "name": ""}]}).startswith("Emre: "))
+        for name in ({}, {"name": ""}, {"name": " "}):
+            unnamed = {"team": "Shop", "members": [{"id": "backend", **name}]}
+            self.assertTrue(self.refusal({"members": [{"id": "backend", "role": ""}]}, unnamed).startswith("backend: "))
+
+
+class AgentFilesTest(unittest.TestCase):
+    """An accepted value keeps every generated agent file in one piece, and the agent can still be renamed."""
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        self.agents = os.path.join(self.tmp.name, ".claude", "agents")
+        patch = unittest.mock.patch.object(sync_names, "AGENTS", self.agents)
+        patch.start()
+        self.addCleanup(patch.stop)
+        self.roster = json.loads(json.dumps(ROSTER))
+        del self.roster["members"][1]["repos"]  # without repos the PM's table shows the duty
+        self.roster["members"].append({"id": "tester", "name": "Derya", "role": "QA Engineer", "zone": "qa", "duty": "Tests."})
+
+    def check(self, roster):
+        be, team = roster["members"][1], roster["team"]
+        for m, role in (("pm", "Project Manager"), ("backend", be["role"]), ("tester", "QA Engineer")):
+            name = next(x["name"] for x in roster["members"] if x["id"] == m)
+            with open(os.path.join(self.agents, m + ".md"), encoding="utf-8") as f:
+                text = f.read()
+            front = text.split("\n---\n")[0].split("\n")
+            self.assertEqual([line.split(":")[0] for line in front[:4]], ["---", "name", "description", "tools"])
+            self.assertTrue(re.fullmatch(r'description: "[^"\\]*"', front[2]), front[2])
+            self.assertTrue(front[2].startswith(f'description: "{name} · {role} o'), front[2])
+            self.assertIn(f"\nYou are **{name}, the {role}** of the {team} team", text)
+            self.assertTrue(text.endswith("\n" + init_team.MARKER + "\n"))
+            self.assertEqual(text.count("<!--"), 1)
+            if m == "pm":
+                row = next(line for line in text.split("\n") if line.startswith("| `backend` |"))
+                self.assertEqual(row.split(" | ", 1)[1], f"{be['name']} · {be['role']} | {be['duty']} |")
+                self.assertEqual(row.count("|"), 4)
+
+    def test_accepted_text_keeps_the_files_intact(self):
+        for field in ("team", "name", "role", "duty"):
+            for value in [f"a {c}b" for c in CHARS if not c.isalnum()] + PHRASES:
+                try:
+                    roster = settings.apply_roster(self.roster, edit(field, value))
+                except ValueError:
+                    continue
+                with self.subTest(field=field, value=ascii(value)):
+                    try:
+                        init_team.write_agents(self.tmp.name, roster, [], True)
+                    except (SystemExit, UnicodeError) as e:
+                        self.fail(f"accepted, but the agent files can't be written: {e}")
+                    self.check(roster)
+                    renamed = settings.apply_roster(roster, {"members": [{"id": "backend", "name": "Zed"}]})
+                    sync_names.sync(renamed)
+                    self.check(renamed)
+
+
+# Runs the page's own script: #agent-list is read back from the HTML it renders, every other element is a stub.
+PAGE_HARNESS = r"""
+const fs = require("fs"), vm = require("vm");
+const { script, payload, runs } = JSON.parse(fs.readFileSync(process.argv[2], "utf8"));
+const plain = s => s.replace(/&(amp|lt|gt|quot|#39);/g, (_, e) => ({ amp: "&", lt: "<", gt: ">", quot: '"', "#39": "'" }[e]));
+function element(value = "") {
+  const on = new Set();
+  return { value, textContent: "", innerHTML: "", dataset: {}, handlers: {}, style: { setProperty() {} }, focus() {},
+    classList: { add: c => on.add(c), remove: c => on.delete(c), contains: c => on.has(c), toggle: (c, yes) => yes ? on.add(c) : on.delete(c) },
+    addEventListener(type, f) { this.handlers[type] = f; }, querySelectorAll: () => [], querySelector: () => element() };
+}
+let agents = [];
+function readAgents(html) {
+  return html.split('<div class="agent" ').slice(1).map((part, i) => {
+    const inputs = {}, agent = element();
+    for (const [, tag, attrs, k, rest] of part.matchAll(/<(input|select|textarea)([^>]*data-k="([^"]+)"[^>]*)>([^]*?)(?=<input|<select|<textarea|$)/g)) {
+      const raw = tag === "input" ? attrs.match(/ value="([^"]*)"/)[1]
+        : tag === "textarea" ? rest.split("</textarea>")[0] : rest.match(/<option value="([^"]*)" selected>/)[1];
+      inputs[k] = element(plain(raw));
+      inputs[k].dataset.k = k;
+    }
+    agent.dataset.i = String(i); agent.inputs = inputs;
+    agent.querySelectorAll = () => Object.values(inputs);
+    agent.querySelector = s => inputs[s.match(/data-k="([^"]+)"/)?.[1]] || element();
+    return agent;
+  });
+}
+const found = {};
+const $ = s => found[s] ??= element();
+$("#agent-list").querySelectorAll = () => agents = readAgents($("#agent-list").innerHTML);
+let sent = null;
+const page = {
+  document: { querySelector: $, querySelectorAll: s => s === ".agent" ? agents : [] },
+  addEventListener() {}, setTimeout: () => 0, clearTimeout() {},
+  fetch: async (url, o) => { if (o) sent = JSON.parse(o.body).roster; return { ok: true, json: async () => structuredClone(payload) }; },
+};
+page.window = page;
+const input = (el, value) => { el.value = value; el.handlers.input({ target: el }); };
+(async () => {
+  vm.runInNewContext(script, page);
+  await new Promise(setImmediate);
+  const out = [];
+  for (const steps of runs) {
+    await $("#discard").handlers.click();
+    sent = null; $("#toast").textContent = "";
+    for (const [id, key, value] of steps) {
+      if (id === "bulk") { $("#bulk-who").value = key; $("#bulk-model").value = value; $("#bulk-go").handlers.click(); }
+      else if (id) input(agents[payload.roster.members.findIndex(m => m.id === id)].inputs[key], value);
+      else input($(key), value);
+    }
+    const models = agents.map(a => a.inputs["model-sel"].value);
+    await $("#save").handlers.click();
+    out.push({ sent, models, toast: $("#toast").textContent, failed: $("#toast").classList.contains("err") });
+  }
+  fs.writeFileSync(process.argv[3], JSON.stringify(out));
+})();
+"""
+
+
+@unittest.skipUnless(shutil.which("node"), "node is not installed")
+class SettingsPageTest(unittest.TestCase):
+    """What the Settings page sends, or says instead of sending, for what is typed into it."""
+
+    def page(self, runs, roster=ROSTER):
+        """For each run (a list of [agent id or None, field or selector, value] steps, then Save): what happened."""
+        with open(os.path.join(server.HERE, "static", "settings.html"), encoding="utf-8") as f:
+            script = f.read().split("<script>")[1].split("</script>")[0]
+        with tempfile.TemporaryDirectory() as tmp:
+            handler = server.Handler.__new__(server.Handler)
+            handler.office = unittest.mock.MagicMock(roster=roster)
+            with unittest.mock.patch.object(settings, "PATH", tmp + "/settings.json"), \
+                    unittest.mock.patch.object(workspace, "AGENTS", tmp):
+                payload = handler.settings_payload()
+            paths = [os.path.join(tmp, n) for n in ("harness.js", "in.json", "out.json")]
+            for path, text in zip(paths, (PAGE_HARNESS, json.dumps({"script": script, "payload": payload, "runs": runs}))):
+                with open(path, "w", encoding="utf-8") as f:
+                    f.write(text)
+            done = subprocess.run(["node", *paths], capture_output=True, text=True, encoding="utf-8")
+            self.assertEqual(done.returncode, 0, done.stderr)
+            with open(paths[2], encoding="utf-8") as f:
+                return json.load(f)
+
+    def test_the_page_and_the_server_agree_on_every_text(self):
+        where = {"team": (None, "#team-name"), "pmCommand": (None, "#pm-cmd")}
+        cases = [(field, value) for field, limit in LIMITS.items()
+                 for value in [v for c in CHARS for v in (f"a  {c}b", f"{c}x{c}", c)] + PHRASES + ["", " ", " x ", "|<\n|\x07", "😀" * limit, "😀" * limit + "x"]]
+        runs = self.page([[[*where.get(field, ("backend", field)), value]] for field, value in cases])
+        for (field, value), run in zip(cases, runs):
+            with self.subTest(field=field, value=ascii(value)):
+                try:
+                    expected = stored(settings.apply_roster(ROSTER, edit(field, value)), field)
+                except ValueError as e:
+                    self.assertEqual((run["sent"], run["toast"], run["failed"]), (None, str(e), True))
+                else:
+                    self.assertFalse(run["failed"], run["toast"])
+                    self.assertEqual(stored(settings.apply_roster(ROSTER, run["sent"]), field), expected)
+
+    def test_inputs_do_not_cut_what_is_pasted(self):
+        with open(os.path.join(server.HERE, "static", "settings.html"), encoding="utf-8") as f:
+            self.assertNotIn("maxlength", f.read().lower())
+
+    def test_untouched_hand_edited_values_do_not_block_a_save(self):
+        roster = json.loads(json.dumps(ROSTER))
+        roster.update(team=" A <b>\n", pmCommand=" x\ty ")
+        roster["members"][1].update(name=" Em|re ", role="x" * 99, duty="a\n<b> ")
+        for model in ("", " Opus ", False, 0):
+            with self.subTest(model=model):
+                roster["members"][1]["model"] = model
+                run = self.page([[["pm", "role", "Lead"]]], roster)[0]
+                self.assertFalse(run["failed"], run["toast"])
+                self.assertEqual(run["sent"], {"members": [{"id": "pm", "role": "Lead"}]})
+
+    def test_page_errors_name_the_agent_as_it_is_stored(self):
+        runs = self.page([[["backend", "name", ""]],
+                          [["backend", "name", "Ali"], ["backend", "role", ""]],
+                          [["backend", "name", "Ali"], ["backend", "model-sel", "__custom"], ["backend", "model", "no spaces"]]])
+        for run in runs:
+            self.assertIsNone(run["sent"])
+            self.assertTrue(run["toast"].startswith("Emre: "), run["toast"])
+        unnamed = {"team": "Shop", "members": [{"id": "backend", "name": " ", "role": "x"}]}
+        for field, value in (("role", ""), ("model", "no spaces"), ("model", "")):
+            run = self.page([[["backend", "model-sel", "__custom"], ["backend", field, value], ["backend", "role", ""]]], unnamed)[0]
+            self.assertTrue(run["toast"].startswith("backend: "), run["toast"])
+
+    def test_an_empty_custom_model_blocks_the_save(self):
+        roster = json.loads(json.dumps(ROSTER))
+        choose, alias, other = ["backend", "model-sel", "__custom"], ["backend", "model", "Opus"], ["pm", "role", "Lead"]
+        redraw = ["bulk", "none", "haiku"]  # the bulk button draws every agent again, also the ones it skips
+        for model in (None, "opus", "claude-x"):
+            if model:
+                roster["members"][1]["model"] = model
+            ways = [[choose], [choose, redraw], [choose, alias], [choose, alias, redraw]]
+            if model == "claude-x":  # the box is there without choosing anything
+                ways += [[], [redraw], [alias], [alias, redraw]]
+            emptied = [[*way, ["backend", "model", blank]] for way in ways for blank in ("", "  ")]
+            blocked = [[*steps, other, *more] for steps in emptied for more in ([], [redraw])]
+            for steps, run in zip(blocked, self.page(blocked, roster)):
+                with self.subTest(model=model, steps=steps):
+                    self.assertEqual((run["sent"], run["failed"], run["models"][1]), (None, True, "__custom"))
+                    self.assertTrue(run["toast"].startswith("Emre: "), run["toast"])
+            for pick in (["backend", "model-sel"], ["bulk", "eng"]):
+                for chosen in ("", "haiku"):
+                    left = [[*steps, other, [*pick, chosen]] for steps in emptied]
+                    for steps, run in zip(left, self.page(left, roster)):
+                        with self.subTest(model=model, steps=steps):
+                            changed = [{"id": "backend", "model": chosen}] if chosen != (model or "") else []
+                            self.assertEqual(run["sent"], {"members": [{"id": "pm", "role": "Lead"}, *changed]})
+                            self.assertEqual(run["models"][1], chosen)
+        run = self.page([[["backend", "model", "Claude-Y"]]], roster)[0]
+        self.assertEqual(run["sent"], {"members": [{"id": "backend", "model": "claude-y"}]})
 
 
 class OfficeSettingsTest(unittest.TestCase):
