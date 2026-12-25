@@ -68,6 +68,23 @@ def collect(board_dir, run, usage=None):
         claim_counts=counts, cost=cost_line(usage), board=board_id, branch=run.get("branch") or "")
 
 
+def open_criteria(board_dir):
+    """(open, total): the criteria in brief.md without a `pass` verdict, as [(id, why)], and how many there are.
+    `why` is the latest verdict's status, `done, not verified` for `done`, or `no verdict` (also for `not-mine`
+    with no other verdict), the same reading as the PR checklist."""
+    acs = [i for i, _ in board.brief_acs(board_dir)]
+    verdicts = parse_verdicts(board.handoffs(board_dir), acs)
+    out = []
+    for ac in acs:
+        v = verdicts.get(ac)
+        status = v.status if v else None
+        if status == "pass":
+            continue
+        why = {None: "no verdict", "not-mine": "no verdict", "done": "done, not verified"}.get(status, status)
+        out.append((ac, why))
+    return out, len(acs)
+
+
 def render(board_dir, run, usage=None):
     """Writes pr.md and returns (path, text)."""
     pr = collect(board_dir, run, usage)

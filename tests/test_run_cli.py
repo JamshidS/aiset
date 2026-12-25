@@ -101,6 +101,7 @@ class RunFlowTest(TestCase):
         self.finish = True
         self.change = True
         self.agent = None  # what else the session does: a function of the board dir
+        self.verdicts = "AC-1: pass\nAC-2: pass"  # the handoff's verdict lines
 
     def fake_claude(self, argv, cwd):
         """The PM session: changes code, writes handoffs and summary, and (when self.finish) sets STATUS: ready."""
@@ -114,7 +115,7 @@ class RunFlowTest(TestCase):
                 f.write("# test\n")
         if self.agent:
             self.agent(bdir)
-        board.write_text(bdir, "handoff/root.md", "AC-1: pass\nSTATUS: done\n")
+        board.write_text(bdir, "handoff/root.md", self.verdicts + "\nSTATUS: done\n")
         board.write_text(bdir, "summary.md", "Fixed it for @maintainer, fixes #9.\n[S] Windows too.\n")
         if self.finish:
             brief = board.read_text(bdir, "brief.md").replace("STATUS: open", "STATUS: ready")
@@ -235,6 +236,44 @@ class RunFlowTest(TestCase):
         self.assertEqual(code, 0)
         self.assertEqual(len(self.claude_calls), 1)
         self.assertEqual(board.read_run(bdir)["phase"], "published")
+
+    def test_open_criteria_are_asked_about_and_decline_pushes_nothing(self):
+        self.verdicts = "AC-1: fail · crashes on an empty roster\nAC-2: pass"
+        code, out, _ = self.run_cli(["123"], answers=["y", "n"])
+        self.assertEqual(code, 0)
+        self.assertIn("!! 1 of 2 acceptance criteria have no pass verdict", out)
+        self.assertIn("!!   AC-1: fail", out)
+        self.assertIn("Nothing committed or pushed", out)
+        self.assertEqual(self.remote_branches(), [])
+        self.gh.assert_not_called()
+        self.assertIn("gate 2 stopped: open acceptance criteria AC-1", board.read_text(self.only_board(), "log.md"))
+
+    def test_open_criteria_accepted_then_published(self):
+        self.verdicts = "AC-1: done · app.py:2"
+        code, out, err = self.run_cli(["123"], answers=["y", "y", "y"])
+        self.assertEqual(code, 0, err)
+        self.assertIn("!!   AC-1: done, not verified\n!!   AC-2: no verdict", out)
+        self.assertEqual(board.read_run(self.only_board())["phase"], "published")
+
+    def test_all_criteria_passed_asks_nothing_extra(self):
+        code, out, _ = self.run_cli(["123"], answers=["y", "y"])
+        self.assertEqual(code, 0)
+        self.assertNotIn("no pass verdict", out)
+
+    def test_open_criteria_reading(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        bdir, empty = os.path.join(tmp.name, "b"), os.path.join(tmp.name, "e")
+        os.makedirs(empty)
+        board.write_text(bdir, "brief.md", "TITLE: t\nSTATUS: ready\n\n## Acceptance criteria\n- AC-1: a\n"
+                         "- AC-2: b\n- AC-3: c\n- AC-4: d\n- AC-5: e\n")
+        board.write_text(bdir, "handoff/root.md", "AC-1: done · x.py:1\nAC-2: not mine\nAC-3: done\nAC-4: done")
+        os.utime(os.path.join(bdir, "handoff", "root.md"), (1, 1))
+        board.write_text(bdir, "handoff/tester.md", "AC-1: pass · make test\nAC-3: untested · no device\n"
+                         "AC-4: fail · 1 failed")
+        self.assertEqual(publish.open_criteria(bdir), ([("AC-2", "no verdict"), ("AC-3", "untested"),
+                                                        ("AC-4", "fail"), ("AC-5", "no verdict")], 5))
+        self.assertEqual(publish.open_criteria(empty), ([], 0))
 
     def test_unfinished_session_then_resume(self):
         self.finish = False
