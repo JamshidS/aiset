@@ -20,7 +20,7 @@ Legend: ✅ works · 🟡 partial / limited · ❌ missing
 | Brief indexes | ✅ | `brief_index.py` writes a table of sections, line ranges and token sizes for each brief; agents read the index first, then only the section they need. The office refreshes stale ones on every poll. |
 | Setup on any project | ✅ | `init_team.py <folder>`: scans the repos, detects the stack, and generates an engineer per repo plus a PM, tester and integration checker; writes everything under `<folder>/.claude`. Several teams can live side by side. |
 | Monorepo and per-stack teams | ✅ | When the root folder is a single git repo, service folders become units; above 12 units (or with `--group stack`) there is one engineer each for Java, Node, Python and DevOps. DevOps owns the root CI and build files. Team files stay local via `.git/info/exclude` (shared with `--share`). Set up with `tkm-microservices` (52 services). |
-| Roster and renaming | ✅ | Names live in `roster.json`; the office copies a change into the agent files within a few seconds (`sync_names.py`). |
+| Roster and renaming | ✅ | Names live in `roster.json`; the office copies a change into the agent files within a few seconds while its page is visible (`sync_names.py`). |
 | Helper agents (`helpers`) | ✅ | Built-in agents such as Explore, Plan and general-purpose can be renamed in the roster. |
 
 ## 2. Office UI (`/`)

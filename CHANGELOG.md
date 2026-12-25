@@ -26,6 +26,10 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 - Architecture view: Kubernetes hosts such as `orders.default.svc.cluster.local` are recognized as the service `orders` (#30).
 - Architecture view: a `package.json` in a subfolder no longer turns a backend into a frontend when the service's code is mainly Python, Java, Go or the like, or when the only manifest in its root names a backend framework. The same goes for a Node server whose root `package.json` has a server framework in its `dependencies` and no web one (#30).
 - Architecture view: the `*.txt` files under `requirements/` are read, and `-r` includes are followed. A constraints file installs nothing: `-c` is not followed, a file or folder under `requirements/` with "constraint" in its name is skipped, and a `requirements-constraints.txt` is no longer read either (#30).
+- The office changes only what is new when it refreshes. The side panels and the open drawer used to be rebuilt on every refresh, which cleared selected text, dropped the keyboard focus and lost some clicks. The Brain's live list was rebuilt the same way (#26).
+- Opening one agent right after another shows the second one, also when the first one's answer comes last (#26).
+- Two sessions or helper agents changing places no longer redraw the whole isometric floor (#26).
+- The office and the Brain start a refresh only after the one before it has finished, and a hidden tab waits until you return to it (#26).
 
 ## [0.3.2] - 2026-12-04
 

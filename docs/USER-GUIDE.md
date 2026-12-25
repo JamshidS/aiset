@@ -116,7 +116,7 @@ Several parts are deliberately simple stubs that contributors are replacing: tod
 
 ## The office
 
-The floor is drawn isometrically by default (rooms, desks, seated bots, a whiteboard with the open task boards); **Classic** in the top-right corner switches to the flat card layout. Hover a desk for its details.
+The floor is drawn isometrically by default (rooms, desks, seated bots, a whiteboard with the open task boards); **Classic** in the top-right corner switches to the flat card layout. Hover a desk for its details. In a hidden browser tab the office and the Brain stop refreshing until you return to the tab.
 
 - **Desks** show each team member as an animated bot. The animation and colour show the state:
   - working: typing
@@ -255,4 +255,4 @@ Layout and windows are stored in `<team>/settings.json`. The page only accepts w
 
 ## Renaming agents
 
-Use **Settings**, or edit the `name` fields in `<workspace>/.claude/team/roster.json`, or in `src/aiset/roster.json` when using the bundled sample from a source checkout. The running office picks the change up within a couple of seconds and copies the names into `~/.claude/agents/*.md`, so the agents use their new names too. (You can also run `python src/aiset/sync_names.py` by hand.) Agent sessions that are already running keep the old names until they're restarted.
+Use **Settings**, or edit the `name` fields in `<workspace>/.claude/team/roster.json`, or in `src/aiset/roster.json` when using the bundled sample from a source checkout. The running office picks the change up within a couple of seconds while its page is visible and copies the names into `~/.claude/agents/*.md`, so the agents use their new names too. (You can also run `python src/aiset/sync_names.py` by hand.) Agent sessions that are already running keep the old names until they're restarted.
