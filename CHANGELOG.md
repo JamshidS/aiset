@@ -21,7 +21,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ### Security
 
-- `aiset skills add` rejects skill and connector names, and `--why` text, that could add keys to an agent file's YAML frontmatter (newlines, control characters, quotes, backslashes); syncing skips such entries already in `roster.json`. `add` and `remove` need `--workspace` when no workspace is found instead of using the most recent one.
+- `aiset skills add` rejects skill and connector names, and `--why` text, that could add keys to an agent file's YAML frontmatter (newlines, control characters, quotes, backslashes) or break the section aiset writes there (`<!--`, `-->`); syncing skips such entries already in `roster.json`. `add` and `remove` need `--workspace` when no workspace is found instead of using the most recent one.
 
 ## [0.3.2] - 2026-12-04
 

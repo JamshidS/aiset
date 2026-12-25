@@ -15,7 +15,7 @@ sys.path.insert(0, SRC)
 
 from aiset import init_team, kit  # noqa: E402
 from aiset.kitnames import mcp_prefix  # noqa: E402
-from aiset.sync_names import KIT_START, set_kit, set_model  # noqa: E402
+from aiset.sync_names import KIT_END, KIT_START, set_kit, set_model  # noqa: E402
 
 AGENT = """---
 name: api
@@ -74,7 +74,8 @@ class KitTest(unittest.TestCase):
             for kw in ({"skills": [name]}, {"mcp": [name]}):
                 with self.assertRaises(kit.KitError, msg=repr((kw, name))):
                     kit.change(roster, "api", why="w", **kw)
-        for why in ("a\nhooks: x", 'say "hi"', "back\\slash", "tab\there", "nul\x00"):
+        for why in ("a\nhooks: x", 'say "hi"', "back\\slash", "tab\there", "nul\x00",
+                    f"x {KIT_END} tail", "a <!-- b", "a --> b"):
             with self.assertRaises(kit.KitError, msg=repr(why)):
                 kit.change(roster, "api", ["simplify"], why=why)
         self.assertNotIn("skills", roster["members"][0])  # nothing was stored
@@ -157,6 +158,17 @@ class KitTest(unittest.TestCase):
         roster = {"members": [{"id": "api", "name": "D", "skills": {"a,b": "w", "ok": "w"}, "mcp": {bad: "w", " c ": "w"}}]}
         kit.change(roster, "api", ["a,b"], [bad, " c "], remove=True)
         self.assertEqual(roster["members"][0], {"id": "api", "name": "D", "skills": {"ok": "w"}})
+
+    def test_set_kit_skips_a_why_with_a_block_marker(self):
+        """The end marker inside a why cut the section short: the file grew on every sync and kept the rest for good."""
+        for why in (f"x {KIT_END} tail", f"x {KIT_START} tail"):
+            with self.subTest(why=why):
+                member = {"id": "api", "skills": {"simplify": why}, "mcp": {"github": "read PRs", "slack": why}}
+                text = set_kit(AGENT, member)
+                self.assertNotIn("tail", text)
+                self.assertIn("Edit, Write, mcp__github\n", text)
+                self.assertEqual(set_kit(text, member), text)  # doesn't grow
+                self.assertEqual(set_kit(text, {"id": "api"}), AGENT)
 
     def test_mcp_prefix_never_passes_unsafe_characters(self):
         self.assertEqual(mcp_prefix("mcp__x\nhooks:\n  Stop: []"), "mcp__x_hooks____Stop____")

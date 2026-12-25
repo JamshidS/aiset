@@ -24,7 +24,9 @@ def safe_name(name, mcp=False):
 
 
 def safe_why(why):
-    return isinstance(why, str) and not UNSAFE.search(why)
+    """True when a why can go into an agent file: one line, and no HTML comment marks. sync_names finds its section by
+    the comments around it, so an end marker inside a why would cut the section short and leave the rest for good."""
+    return isinstance(why, str) and not UNSAFE.search(why) and "<!--" not in why and "-->" not in why
 
 
 def mcp_prefix(server):

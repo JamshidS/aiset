@@ -148,7 +148,7 @@ def change(roster, who, skills=(), mcp=(), why="", remove=False, everything=Fals
     if not remove and not why.strip():
         raise KitError("say why with --why: it goes into the agent's file and the PM's table")
     if not remove and not safe_why(why.strip()):
-        raise KitError("--why must be one line without quotes (\") or backslashes")
+        raise KitError("--why must be one line without quotes (\"), backslashes or HTML comment marks (<!-- -->)")
     if not remove:  # remove takes any name, so a bad one already in roster.json can go
         skills, mcp = [n.strip() for n in skills], [n.strip() for n in mcp]
     for flag, names, is_mcp in (("--skill", skills, False), ("--mcp", mcp, True)):
