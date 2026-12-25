@@ -237,7 +237,7 @@ Everything is plain Markdown and JSON in your workspace. In a monorepo, `.claude
 
 - **Local only.** The dashboard binds to `127.0.0.1` and checks `Host` and `Origin` headers. It's not built for public hosting.
 - **No new data flows.** aiset reads the transcripts Claude Code already writes. Model calls go through your own Claude Code setup, nothing else.
-- **No secrets read.** The architecture scan reads env var *names* only, and never opens `.env` files or `secrets/` folders.
+- **No secrets read.** The architecture scan keeps env var *names* only (from a URL in a compose file, manifest or `.env.example`, just the service it points at), and never opens `.env` files or `secrets/` folders.
 - **Zero runtime dependencies.** Python standard library only.
 
 <br>
