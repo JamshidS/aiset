@@ -1103,7 +1103,7 @@ def fingerprint():
             st = os.stat(full)
         except OSError:
             continue
-        h.update(f"{full}\0{st.st_mtime_ns}\0{st.st_size}\n".encode())
+        h.update(os.fsencode(full) + f"\0{st.st_mtime_ns}\0{st.st_size}\n".encode())
     return h.hexdigest()
 
 
