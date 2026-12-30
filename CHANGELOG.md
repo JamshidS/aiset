@@ -8,6 +8,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 ### Added
 
 - `aiset run` reads numbered acceptance criteria from an issue with the full `extract_ac`: `AC-<n>:` lines, an "Acceptance criteria" section, or `- [ ]` task lists, in that order; code fences and HTML comments are skipped (#114).
+- `aiset-floor`, an optional terminal view written in Go (`tui/`), for Linux, macOS and Windows: every running agent, who assigned its work and each command with its output, plus a workspace view with a desk per agent, the hand-overs between agents, and the machine's CPU, memory and GPU. English, with Turkish on `t`. The Python package doesn't include or need it.
 
 ### Changed
 
