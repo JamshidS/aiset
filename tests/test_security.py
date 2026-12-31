@@ -2,11 +2,15 @@
 import io
 import json
 import os
+import re
+import shutil
+import subprocess
 import sys
 import tempfile
 import threading
 import unittest
 import unittest.mock
+from html.parser import HTMLParser
 
 
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "src"))
@@ -179,6 +183,122 @@ class ServerMalformedInputTest(unittest.TestCase):
         self.handler.settings_payload = lambda: {"ok": True}
         self.handler.do_POST()
         self.assertEqual(self.sent[0][0], 200)
+
+
+    def test_a_refused_text_writes_nothing(self):
+        roster = {"team": "Test", "members": [{"id": "pm", "name": "Deniz", "role": "PM"}]}
+        self.handler.office.roster = roster
+        body = json.dumps({"roster": {"team": "New", "members": [{"id": "pm", "role": "a|b"}]},
+                           "settings": {"hours": 1}}).encode()
+        self.handler.path = "/api/settings"
+        self.handler.headers = {"Host": "127.0.0.1:8765", "Content-Type": "application/json", "Content-Length": str(len(body))}
+        self.handler.rfile = io.BytesIO(body)
+        with tempfile.TemporaryDirectory() as tmp, \
+                unittest.mock.patch.object(server, "ROSTER", os.path.join(tmp, "roster.json")), \
+                unittest.mock.patch.object(server.settings, "PATH", os.path.join(tmp, "settings.json")), \
+                unittest.mock.patch.object(server, "reload_roster"):
+            self.handler.do_POST()
+            self.assertEqual(os.listdir(tmp), [])
+        self.assertEqual(self.sent[0][0], 400)
+        self.assertIn("Deniz: role can't contain |", json.loads(self.sent[0][1])["error"])
+
+
+class PageText(HTMLParser):
+    """The tags of a page, and the text inside the elements a test looks at."""
+
+    def __init__(self, html):
+        super().__init__()
+        self.tags, self.open, self.text = [], [], {"title": "", "logo": "", "code": "", "script": ""}
+        self.feed(html)
+        self.close()
+
+    def handle_starttag(self, tag, attrs):
+        self.tags.append((tag, attrs))
+        if tag not in ("img", "link", "meta", "input", "br"):
+            self.open.append("logo" if dict(attrs).get("class") == "logo" else tag)
+
+    def handle_endtag(self, tag):
+        self.open.pop()
+
+    def handle_data(self, data):
+        for part in {*self.open} & {*self.text}:
+            self.text[part] += data
+
+
+# Runs the functions of the office page that show the PM command, with the rest of the page stubbed.
+OFFICE_HARNESS = r"""
+const fs = require("fs");
+const pages = JSON.parse(fs.readFileSync(process.argv[2], "utf8"));
+(async () => {
+  const out = [];
+  for (const { script, hint } of pages) {
+    const head = script.split("/* ---------- bot svg")[0];
+    const body = ["memberView", "renderBoard", "renderDrawer", "render"].map(n => script.match(new RegExp(`^(async )?function ${n}\\([^]*?^}`, "m"))[0]);
+    const els = {};
+    const document = { querySelector: s => els[s] ??= { textContent: s === "#hint code" ? hint : "", innerHTML: "", style: { setProperty() {} }, querySelectorAll: () => [] } };
+    let shown;
+    try {
+      shown = await new Function("document", `${head}\n${body.join("\n")}
+        const drawerKey = "pm", drawerInstance = null, view = "iso", botSVG = () => "", renderTop = botSVG, renderBoards = botSVG, renderFeed = botSVG, renderIso = botSVG;
+        const pm = { id: "pm", name: "Deniz", role: "PM", instances: [] };
+        S = { members: [pm], tasks: [] };
+        render();
+        return renderDrawer().then(() => ({ bubble: memberView(pm).bubble }));`)(document);
+    } catch (e) { shown = { error: String(e) }; }
+    out.push({ ...shown, html: ["#hint", "#p-board", "#d-body"].map(s => els[s]?.innerHTML || "") });
+  }
+  fs.writeFileSync(process.argv[3], JSON.stringify(out));
+})();
+"""
+
+
+class PageValuesTest(unittest.TestCase):
+    """The PM command and the team name are shown as stored, and can't become markup or script."""
+
+    VALUES = [r"C:\tools\claude.exe --agent pm", r'"C:\Program Files\x\claude.exe" --agent pm', "a  'b'  `c` ${alert(1)} $& $1 \\1 \\g<0>",
+              "</title></script><script>alert(1)</script><!--", '" onmouseover="x', "&amp; &lt;b&gt; &#39; &copy", "trailing \\",
+              "line\nbreak\u2028\u2029", "__TEAM_NAME__ __PM_COMMAND__", "{{x}} · %s 😀"]
+    PAGES = {"/": "index.html", "/brain": "brain.html", "/architecture": "architecture.html", "/settings": "settings.html"}
+
+    def serve(self, path, team, command):
+        handler = Handler.__new__(Handler)
+        handler.port, handler.path, handler.headers = 8765, path, {"Host": "127.0.0.1:8765"}
+        handler.office = unittest.mock.MagicMock(roster={"team": team, "pmCommand": command, "members": []})
+        sent = []
+        handler._send = lambda code, body, ctype: sent.append((code, body.decode("utf-8")))
+        handler.do_GET()
+        self.assertEqual(sent[0][0], 200)
+        return sent[0][1]
+
+    def test_pages_show_the_stored_values_and_nothing_else_changes(self):
+        for path, name in self.PAGES.items():
+            plain = PageText(self.serve(path, "TEAM", "COMMAND"))
+            for value in self.VALUES:
+                with self.subTest(page=name, value=value):
+                    page = PageText(self.serve(path, value, value[::-1]))
+                    self.assertEqual(page.tags, plain.tags)
+                    self.assertEqual(page.text["title"], plain.text["title"].replace("TEAM", value))
+                    self.assertEqual(page.text["logo"], plain.text["logo"].replace("TEAM", value))
+                    self.assertEqual(page.text["code"], plain.text["code"].replace("COMMAND", value[::-1]))
+
+    @unittest.skipUnless(shutil.which("node"), "node is not installed")
+    def test_the_office_script_shows_the_stored_pm_command(self):
+        pages = [PageText(self.serve("/", "TEAM", value)).text for value in self.VALUES]
+        with tempfile.TemporaryDirectory() as tmp:
+            paths = [os.path.join(tmp, n) for n in ("harness.js", "in.json", "out.json")]
+            for path, text in zip(paths, (OFFICE_HARNESS, json.dumps([{"script": p["script"], "hint": p["code"]} for p in pages]))):
+                with open(path, "w", encoding="utf-8") as f:
+                    f.write(text)
+            done = subprocess.run(["node", *paths], capture_output=True, text=True, encoding="utf-8")
+            self.assertEqual(done.returncode, 0, done.stderr)
+            with open(paths[2], encoding="utf-8") as f:
+                shown = json.load(f)
+        for value, run in zip(self.VALUES, shown):
+            with self.subTest(value=value):
+                self.assertEqual(run.get("bubble"), f"Ready when you are — run {value} to talk to me.", run)
+                for html in run["html"]:
+                    self.assertEqual(PageText(html).text["code"], value)
+                    self.assertEqual(len(re.findall("<code", html)), 1)
 
 
 class ClientDisconnectTest(unittest.TestCase):

@@ -196,6 +196,7 @@ class Transcript:
         self.totals = Counter()
         self.model = None  # family of the latest message
         self.context = 0  # prompt size of the latest message
+        self.peak = 0  # the largest prompt so far
         self.files = Counter()  # (op, path) -> count, op is "read" or "edit"
         self.trail = deque(maxlen=200)  # structured tool steps for the Brain's live view
         # task attribution (see TASK_ID): a subagent belongs to the task in its prompt, or else to the
@@ -213,6 +214,11 @@ class Transcript:
             st = os.stat(self.path)
         except OSError:
             return
+        if st.st_size < self.size:
+            # rewritten shorter, not appended to: start over as a new Transcript (the Office set the parent)
+            parent = self.parent
+            self.__init__(self.path, self.kind, self.project, self.meta)
+            self.parent = parent
         self.mtime = st.st_mtime
         if st.st_size == self.size:
             return
@@ -224,12 +230,15 @@ class Transcript:
                     i = data.rfind(marker)
                     if i != -1:
                         self._parse(data[data.rfind(b"\n", 0, i) + 1 : data.find(b"\n", i)])
-                if self.kind == "sub":
+                # the tail starts at a record and holds the last complete one, however long that is
+                last = data.rfind(b"\n")
+                start = data.find(b"\n", len(data) - TAIL_BYTES) + 1
+                if not 0 < start <= last:
+                    start = data.rfind(b"\n", 0, max(last, 0)) + 1
+                head, chunk = data[:start], data[start:]
+                if self.kind == "sub" and head:
                     self._parse(data[: data.find(b"\n")], first_only=True)
-                chunk = data[-TAIL_BYTES:]
-                chunk = chunk[chunk.find(b"\n") + 1 :]
                 # the head isn't replayed into events, but its tokens and file touches still count
-                head = data[: len(data) - len(chunk)]
                 for line in head.splitlines():
                     if b'"usage"' in line and b'"type":"assistant"' in line:
                         try:
@@ -239,15 +248,14 @@ class Transcript:
                         self._take_assistant(d)
                 for name, path in FILE_OP_RE.findall(head):
                     self.files[(FILE_OPS[name.decode()], path.decode("utf-8", "replace"))] += 1
+                self.offset = start
             else:
                 f.seek(self.offset)
                 chunk = f.read()
-        end = chunk.rfind(b"\n")
-        if end == -1:
-            return
-        for line in chunk[: end + 1].splitlines():
+        end = chunk.rfind(b"\n") + 1
+        for line in chunk[:end].splitlines():
             self._parse(line)
-        self.offset = st.st_size - (len(chunk) - end - 1)
+        self.offset += end
         self.size = st.st_size
 
     def _take_usage(self, d):
@@ -272,6 +280,7 @@ class Transcript:
         self.usage[key] = row
         self.model = fam
         self.context = row[1] + row[2] + row[3]
+        self.peak = max(self.peak, self.context)
 
     def _switch_task(self, tid):
         for k, v in self.task_of.items():
@@ -843,33 +852,65 @@ def add_tokens(items):
     return {**{k: v for k, v in out.items() if not k.startswith("model:")}, "byModel": by_model}
 
 
+CONTEXT_BUDGET = 150_000  # tokens per turn; nudge.py tells an agent past it to wrap up, the office flags it
+
+
+def context_budget(roster):
+    """roster.json "contextBudget" (0 turns the warning off), else CONTEXT_BUDGET."""
+    v = (roster or {}).get("contextBudget", CONTEXT_BUDGET)
+    return v if isinstance(v, int) and not isinstance(v, bool) and v >= 0 else CONTEXT_BUDGET
+
+
 class Office:
     def __init__(self, roster, hours=12):
         self.roster = roster
         self.window = hours * 3600
-        self.transcripts = {}
+        self.transcripts = {}  # what this office has scanned; the Transcripts themselves are in the cache
+        self.cache, self.sharing = {}, [self]  # path -> Transcript, and the offices that share it
         self.history = None  # a longer-window Office, so a board's tokens include work older than the window
         self._history_scan = 0
         self.task_usage = {}
 
+    @property
+    def history(self):
+        return self._history
+
+    @history.setter
+    def history(self, other):
+        # both offices read the same files: share one cache, so each file is parsed once
+        # link once, before either office scans: a Transcript parsed earlier stays outside the shared cache
+        self._history = other
+        if other is not None:
+            other.sharing.append(self)
+            self.cache, self.sharing = other.cache, other.sharing
+
     def _get(self, path, kind, project, meta=None):
-        t = self.transcripts.get(path)
+        t = self.cache.get(path)
         if t is None:
-            t = self.transcripts[path] = Transcript(path, kind, project, meta)
+            t = self.cache[path] = Transcript(path, kind, project, meta)
+        self.transcripts[path] = t
         return t
 
     def scan(self):
         now = time.time()
+        longest = max(o.window for o in self.sharing)
         live = []
         for path in glob(os.path.join(PROJECTS, "*", "*.jsonl")):
+            if not workspace_project(os.path.basename(os.path.dirname(path))):
+                continue
             try:
                 mtime = os.path.getmtime(path)
                 subs = [(s, os.path.getmtime(s)) for s in glob(os.path.join(path[:-6], "subagents", "*.jsonl"))]
             except OSError:
                 continue
-            if now - max([mtime] + [m for _, m in subs]) > self.window:
-                continue
-            if not workspace_project(os.path.basename(os.path.dirname(path))):
+            newest = max([mtime] + [m for _, m in subs])
+            # outside every sharing office's window: let it go, so the cache doesn't only grow
+            for p, m in [(path, newest)] + subs:
+                if now - m > longest:
+                    self.cache.pop(p, None)
+                    for o in self.sharing:
+                        o.transcripts.pop(p, None)
+            if now - newest > self.window:
                 continue
             project = project_name(os.path.basename(os.path.dirname(path)))
             lead = self._get(path, "main", project)
@@ -1042,6 +1083,7 @@ class Office:
             "members": members, "contractors": contractors[:12], "sessions": sessions[:10],
             "tasks": tasks[:60], "feed": feed[:120], "boards": board_list, "pmTasks": pm_tasks[:30],
             "helpers": self.roster.get("helpers"),
+            "contextBudget": context_budget(self.roster),
         }
 
     def detail(self, key):

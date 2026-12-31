@@ -26,6 +26,7 @@ import os
 import re
 import threading
 import webbrowser
+from html import escape
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 import sys
@@ -231,8 +232,9 @@ class Handler(BaseHTTPRequestHandler):
                 html = f.read()
             # the pages were written for the first team; a workspace roster names its own
             roster = self.office.roster
-            safe = lambda s: "".join(c for c in str(s) if c not in "\"'`<>\\")  # lands in JS strings and HTML
-            html = html.replace("__PM_COMMAND__", safe(roster.get("pmCommand", "claude --agent pm"))).replace("__TEAM_NAME__", safe(roster.get("team", "AI Team")))
+            values = {"__PM_COMMAND__": roster.get("pmCommand", "claude --agent pm"), "__TEAM_NAME__": roster.get("team", "AI Team")}
+            # the placeholders are only in HTML text, never in a script; one pass, so a value can't hold another placeholder
+            html = re.sub("|".join(values), lambda m: escape(str(values[m.group()])), html)
             return self._send(200, html.encode("utf-8"), "text/html; charset=utf-8")
         return self._send(404, b"not found", "text/plain")
 
@@ -240,6 +242,7 @@ class Handler(BaseHTTPRequestHandler):
         roster = self.office.roster
         return {
             "settings": settings.load(), "roster": roster, "models": settings.MODELS,
+            "text": {"fields": settings.TEXT, "control": settings.CONTROL},
             "agentFiles": settings.agent_files(roster),
             "fixed": {"hours": self.fixed_hours, "brainDays": self.fixed_days},
             "paths": {"roster": workspace.norm(ROSTER), "agents": workspace.AGENTS, "settings": settings.PATH,
