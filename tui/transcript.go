@@ -373,26 +373,34 @@ type price struct {
 
 // Longest prefix first.
 var prices = []price{
-	{"claude-fable-5-1", 10, 50, 0.25, 12.5, 20}, {"claude-sonnet-5-5", 2, 10, 0.20, 2.5, 4},
-	{"claude-sonnet-4-6", 3, 15, 0.30, 3.75, 6}, {"claude-haiku-5-5", 0.10, 0.50, 0.01, 0.125, 0.20},
-	{"claude-haiku-4-5", 1, 5, 0.10, 1.25, 2}, {"claude-opus-5-5", 4, 20, 0.20, 5, 8},
-	{"claude-opus-4", 5, 25, 0.50, 6.25, 10},
+	{"claude-fable-5-1", 10, 50, 0.25, 12.5, 20}, {"claude-fable-5", 10, 50, 1, 12.5, 20},
+	{"claude-opus-5-5", 4, 20, 0.20, 5, 8}, {"claude-opus-5", 5, 25, 0.50, 6.25, 10},
+	{"claude-sonnet-5-5", 2, 10, 0.20, 2.5, 4}, {"claude-sonnet-5", 2, 10, 0.20, 2.5, 4},
+	{"claude-haiku-5-5", 0.10, 0.50, 0.01, 0.125, 0.20},
+	{"claude-opus-4-8", 5, 25, 0.50, 6.25, 10}, {"claude-opus-4-7", 5, 25, 0.50, 6.25, 10},
+	{"claude-opus-4-6", 5, 25, 0.50, 6.25, 10}, {"claude-sonnet-4-6", 3, 15, 0.30, 3.75, 6},
+	{"claude-haiku-4-5", 1, 5, 0.10, 1.25, 2},
 }
 
 // Models missing from the table are priced as their family's newest known model, so the total is an estimate.
-var familyPrices = map[string]price{"fable": prices[0], "sonnet": prices[1], "haiku": prices[3], "opus": prices[5]}
+var familyPrices = map[string]price{"fable": listed("claude-fable-5-1"), "opus": listed("claude-opus-5-5"),
+	"sonnet": listed("claude-sonnet-5-5"), "haiku": listed("claude-haiku-5-5")}
 
-func cost(model string, u usage) float64 {
-	var p price
-	for f, fp := range familyPrices {
-		if strings.Contains(model, f) {
-			p = fp
+// listed returns the model's row in the table, or an empty one.
+func listed(model string) price {
+	for _, p := range prices {
+		if strings.HasPrefix(model, p.prefix) {
+			return p
 		}
 	}
-	for _, c := range prices {
-		if strings.HasPrefix(model, c.prefix) {
-			p = c
-			break
+	return price{}
+}
+
+func cost(model string, u usage) float64 {
+	p := listed(model)
+	for f, fp := range familyPrices {
+		if p.prefix == "" && strings.Contains(model, f) {
+			p = fp
 		}
 	}
 	if p.prefix == "claude-haiku-5-5" && u.Input+u.Read+u.Write > 100_000 { // long-prompt rate

@@ -20,7 +20,7 @@ func T(s string) string {
 	return s
 }
 
-func langFile(home string) string { return filepath.Join(home, ".aiset", "floor-lang") }
+func langFile(home string) string { return filepath.Join(aisetHome(home), "floor-lang") }
 
 func loadLang(home string) { turkish.Store(text(langFile(home)) == "tr") }
 

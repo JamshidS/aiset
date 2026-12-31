@@ -3,6 +3,7 @@ package main
 import (
 	"encoding/json"
 	"fmt"
+	"math"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -40,6 +41,7 @@ func call(id, name string, in map[string]any) string {
 func world(t *testing.T) (*Store, string) {
 	home := t.TempDir()
 	t.Setenv("CLAUDE_CONFIG_DIR", "")
+	t.Setenv("AISET_HOME", "")
 	ws := filepath.Join(home, "shop")
 	put(t, filepath.Join(home, ".aiset/workspaces.json"), fmt.Sprintf(`{"workspaces":[{"team":"shop","path":%q}]}`, ws))
 	put(t, filepath.Join(ws, ".claude/team/roster.json"), `{"members":[{"id":"pm","name":"Boss"},{"id":"api","name":"Ada","role":"Engineer","color":"#22c55e"}]}`)
@@ -300,5 +302,58 @@ func TestHiding(t *testing.T) {
 	u.Update(snapMsg(s.Scan()))
 	if len(u.snap.Links) != 1 || len(u.snap.Agents) != 2 {
 		t.Errorf("shown again: %d links, %d agents", len(u.snap.Links), len(u.snap.Agents))
+	}
+}
+
+func TestAisetHome(t *testing.T) {
+	s, _ := world(t)
+	dir := filepath.Join(t.TempDir(), "aiset")
+	put(t, filepath.Join(dir, "workspaces.json"), `{"workspaces":[{"team":"elsewhere","path":"/w"}]}`)
+	t.Setenv("AISET_HOME", dir)
+	if w := s.workspaces(); len(w) != 1 || w[0].Team != "elsewhere" {
+		t.Errorf("workspaces: %+v", w)
+	}
+	turkish.Store(false)
+	defer turkish.Store(false)
+	toggleLang(s.home)
+	newUI(s).hide("a")
+	if l, h := text(filepath.Join(dir, "floor-lang")), text(filepath.Join(dir, "floor-hidden")); l != "tr" || h != "a" {
+		t.Errorf("saved language %q, hidden %q", l, h)
+	}
+}
+
+// The price table is a copy of the one in core.py; this fails when they drift apart.
+func TestPricesMatchCore(t *testing.T) {
+	src, err := os.ReadFile("../src/aiset/core.py")
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, table, _ := strings.Cut(string(src), "\nPRICES = {")
+	table, _, _ = strings.Cut(table, "\n}")
+	rows := regexp.MustCompile(`"(claude-[^"]+)": \(([^)]+)\)`).FindAllStringSubmatch(table, -1)
+	if len(rows) == 0 || len(rows) != len(prices) {
+		t.Errorf("%d rows in core.py, %d here", len(rows), len(prices))
+	}
+	million := make([]usage, 5) // a million tokens of each kind costs the listed rate
+	million[0].Input, million[1].Output, million[2].Read, million[3].Write, million[4].Write = 1e6, 1e6, 1e6, 1e6, 1e6
+	million[4].Creation.H1 = 1e6
+	for _, r := range rows {
+		for i, v := range strings.Split(r[2], ",") {
+			want, err := strconv.ParseFloat(strings.TrimSpace(v), 64)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if r[1] == "claude-haiku-5-5" && i != 1 {
+				want *= 5 // over the long-prompt limit
+			}
+			if got := cost(r[1]+"-20260101", million[i]); math.Abs(got-want) > 1e-9 {
+				t.Errorf("%s, rate %d: %v, want %v", r[1], i, got, want)
+			}
+		}
+	}
+	for family, want := range map[string]string{"fable": "claude-fable-5-1", "sonnet": "claude-sonnet-5-5", "haiku": "claude-haiku-5-5", "opus": "claude-opus-5-5"} {
+		if got := familyPrices[family].prefix; got != want {
+			t.Errorf("%s falls back to %q, want %q", family, got, want)
+		}
 	}
 }

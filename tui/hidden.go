@@ -9,7 +9,7 @@ import (
 
 // Hidden rows are only left out of the display; the logs they come from are never touched.
 // Each line of the file is a session's key, or the id of one hand-over.
-func hiddenFile(home string) string { return filepath.Join(home, ".aiset", "floor-hidden") }
+func hiddenFile(home string) string { return filepath.Join(aisetHome(home), "floor-hidden") }
 
 func loadHidden(home string) map[string]bool {
 	out := map[string]bool{}

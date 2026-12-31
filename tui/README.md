@@ -48,6 +48,7 @@ The interface is in English; press `t` for Turkish and again for English. The ch
 It never changes your sessions or projects, and doesn't need the aiset office to be running. It reads:
 
 - `~/.aiset/workspaces.json` and each workspace's `.claude/team/roster.json`: team and agent names, roles, colours
+  (if `AISET_HOME` is set, that folder is used instead of `~/.aiset`, also for the files above)
 - `~/.claude/projects/**/*.jsonl`: assignments, tool calls, results, tokens (only appended bytes are re-read)
 - `~/.claude/sessions/*.json`: which sessions are open, busy or waiting for you
 - the operating system: processes, matched to the agent whose command started them, and hardware counters

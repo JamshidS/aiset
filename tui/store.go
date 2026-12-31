@@ -99,12 +99,17 @@ func NewStore(home string, window time.Duration) *Store {
 	return &Store{home: home, claude: claude, window: window, logs: map[string]*Transcript{}, cold: map[string]time.Time{}}
 }
 
+// aisetHome is aiset's own folder, as home() in src/aiset/registry.py finds it.
+func aisetHome(home string) string {
+	return first(os.Getenv("AISET_HOME"), filepath.Join(home, ".aiset"))
+}
+
 // workspaces reads aiset's own registry and each team's roster.
 func (s *Store) workspaces() []workspace {
 	var reg struct {
 		Workspaces []workspace `json:"workspaces"`
 	}
-	b, err := os.ReadFile(filepath.Join(s.home, ".aiset", "workspaces.json"))
+	b, err := os.ReadFile(filepath.Join(aisetHome(s.home), "workspaces.json"))
 	if err != nil || json.Unmarshal(b, &reg) != nil {
 		return nil
 	}
