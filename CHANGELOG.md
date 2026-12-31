@@ -5,6 +5,8 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+## [0.3.3] - 2026-12-31
+
 ### Added
 
 - `aiset-init --list` shows registered teams and folders. `aiset-init --forget TEAM` removes a registration and its generated launcher without changing the workspace (#16).
@@ -145,7 +147,10 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 - Research evaluation scripts in `eval/`.
 - CI on Linux, Windows and macOS for Python 3.9 to 3.13, lint, package build checks and CodeQL.
 
-[Unreleased]: https://github.com/JamshidS/aiset/compare/v0.3.0...HEAD
+[Unreleased]: https://github.com/JamshidS/aiset/compare/v0.3.3...HEAD
+[0.3.3]: https://github.com/JamshidS/aiset/compare/v0.3.2...v0.3.3
+[0.3.2]: https://github.com/JamshidS/aiset/compare/v0.3.1...v0.3.2
+[0.3.1]: https://github.com/JamshidS/aiset/compare/v0.3.0...v0.3.1
 [0.3.0]: https://github.com/JamshidS/aiset/compare/v0.2.0...v0.3.0
 [0.2.0]: https://github.com/JamshidS/aiset/compare/v0.1.0...v0.2.0
 [0.1.0]: https://github.com/JamshidS/aiset/releases/tag/v0.1.0
