@@ -43,6 +43,20 @@ MODELS = [
 MODEL_RE = re.compile(r"^[a-z0-9][a-z0-9.\-\[\]]{0,63}$")
 COLOR_RE = re.compile(r"^#[0-9a-fA-F]{6}$")
 
+# The text fields: limits, and the characters that would break the agent files' YAML or Markdown. TEXT and CONTROL
+# are in the page's payload, so it refuses the same text before sending it.
+TEXT = {
+    "team": {"label": "Team name", "max": 60, "forbidden": '"\\`<>|*'},
+    "pmCommand": {"label": "PM command", "max": 160, "forbidden": ""},  # only shown, never in an agent file
+    "name": {"label": "name", "max": 40, "forbidden": '"\\`<>|*·'},  # sync_names finds the old name up to the first " · "
+    "role": {"label": "role", "max": 60, "forbidden": '"\\`<>|*'},
+    "duty": {"label": "duty", "max": 400, "forbidden": "|<"},  # plain Markdown, and a cell of the PM's team table
+}
+# a JavaScript regex too: control characters, line separators, and what UTF-8 or YAML has no room for
+CONTROL = r"[\x00-\x1f\x7f-\x9f\u2028\u2029\ud800-\udfff\ufffe\uffff]"
+# what JavaScript's trim() removes, so the page and the API store the same; str.strip() takes other characters
+SPACE = "\t\n\v\f\r \u00a0\u1680\u2000\u2001\u2002\u2003\u2004\u2005\u2006\u2007\u2008\u2009\u200a\u2028\u2029\u202f\u205f\u3000\ufeff"
+
 
 def _merge(base, over):
     out = copy.deepcopy(base)
@@ -90,13 +104,24 @@ def save(patch):
     return new
 
 
-def _text(v, limit, field):
-    """One line of plain text: no characters that would break the agent files' YAML or Markdown."""
-    s = "".join(c for c in str(v or "") if c not in '"`<>\\|*·')
-    s = re.sub(r"\s+", " ", s).strip()
-    if not s:
-        raise ValueError(f"{field} can't be empty")
-    return s[:limit]
+def _text(v, field, who=""):
+    """v without the whitespace around it, otherwise as sent; raises ValueError when it can't be stored like that.
+
+    settings.html's refused() makes the same checks, with the same messages."""
+    rule = TEXT[field]
+    what = who + rule["label"]
+    if not isinstance(v, str):
+        raise ValueError(f"{what} must be text")
+    v = v.strip(SPACE)
+    if not v:
+        raise ValueError(f"{what} can't be empty")
+    visible = [c for c in dict.fromkeys(v) if c in rule["forbidden"]]
+    control = [f"U+{ord(c):04X}" for c in dict.fromkeys(re.findall(CONTROL, v))]
+    if visible or control:
+        raise ValueError(f"{what} can't contain {' '.join(visible + control)}" + (" (line break, tab or control character)" if control else ""))
+    if len(v) > rule["max"]:
+        raise ValueError(f"{what} is {len(v)} characters long, the limit is {rule['max']}")
+    return v
 
 
 def apply_roster(roster, edit):
@@ -111,10 +136,12 @@ def apply_roster(roster, edit):
     if not isinstance(out, dict) or not isinstance(out.get("members"), list):
         raise ValueError("roster must be an object with a 'members' list")
     if "team" in edit:
-        out["team"] = _text(edit["team"], 60, "Team name")
+        out["team"] = _text(edit["team"], "team")
     if "pmCommand" in edit:
-        out["pmCommand"] = _text(edit["pmCommand"], 160, "PM command")
+        out["pmCommand"] = _text(edit["pmCommand"], "pmCommand")
     by_id = {m["id"]: m for m in out["members"] if isinstance(m, dict) and "id" in m}
+    # messages name an agent as it's stored now, also when the same edit renames it
+    names = {i: str(m.get("name") or "").strip() or i for i, m in by_id.items()}
     members = edit.get("members")
     if members is not None and not isinstance(members, list):
         raise ValueError("members must be a list")
@@ -126,20 +153,18 @@ def apply_roster(roster, edit):
         m = by_id.get(e.get("id"))
         if m is None:
             raise ValueError(f"unknown agent {e.get('id')!r}")
-        if "name" in e:
-            m["name"] = _text(e["name"], 40, "Name")
-        if "role" in e:
-            m["role"] = _text(e["role"], 60, "Role")
-        if "duty" in e:
-            m["duty"] = _text(e["duty"], 400, "Duty")
+        who = names[e["id"]] + ": "
+        for field in ("name", "role", "duty"):
+            if field in e:
+                m[field] = _text(e[field], field, who)
         if "color" in e:
             if not COLOR_RE.match(str(e["color"])):
-                raise ValueError(f"{m['name']}: colour must look like #22c55e")
+                raise ValueError(f"{who}colour must look like #22c55e")
             m["color"] = e["color"].lower()
         if "model" in e:
             model = str(e["model"] or "").strip().lower()
             if model and not MODEL_RE.match(model):
-                raise ValueError(f"{m['name']}: {model!r} isn't a model alias or id")
+                raise ValueError(f"{who}{model!r} isn't a model alias or id")
             if model:
                 m["model"] = model
             else:

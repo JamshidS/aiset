@@ -9,6 +9,36 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 - `aiset run` reads numbered acceptance criteria from an issue with the full `extract_ac`: `AC-<n>:` lines, an "Acceptance criteria" section, or `- [ ]` task lists, in that order; code fences and HTML comments are skipped (#114).
 - `aiset run` reads every AC verdict from handoffs and tester reports with the full `parse_verdicts`: `pass`, `fail`, `done`, `untested`, `blocked` and `not mine`, with evidence after `·`, `-`, `–`, `—` or `:`, list markers, bold ids and `AC-01`; code fences are skipped, and a `not mine` from another document never replaces an earlier verdict (#115).
+- `aiset skills`: per-agent skills and connectors (MCP servers), managed by the PM as the project grows. `aiset skills` shows the assignments with why and their token cost; `inventory` lists the installed skills (with token sizes) and MCP servers; `search <words>` finds marketplace plugins; `add <agent> --skill/--mcp … --why …` and `remove` write roster.json and the agent file (`Skill` and `mcp__<server>` in its `tools:` line, plus a section naming what it may use and why). `Skill` and `mcp__*` entries you added to an agent file by hand stay; `tools:` may also be a YAML list. Assignments are per project; the skill library is the machine's. Changes apply from the next session, since Claude Code reads agent files when a session starts. The PM template has a "Skills and connectors" section: at session start it reviews the table, proposes changes in a table (what, why now, token cost) and, when nothing installed fits, asks before installing a plugin.
+- `aiset usage [--days N] [--top N] [--json] [--workspace W]` shows where the team's tokens went: cost by agent and model, the most expensive runs (with turns and peak context) and tasks, and what to change (runs past the context budget, Opus on reading and checking, long lead sessions, agents with no pinned model). It reads the same transcripts as the office and changes nothing.
+- Context budget: the nudge hook notes, once at the roster's `contextBudget` (default 150k tokens per turn) and again at twice that, that the agent should write its handoff and finish (the PM: update the board and suggest a fresh session). The office marks desks over the budget with ⚠ ctx.
+- `aiset-init --default-models` gives every member without a model its role's default.
+
+### Changed
+
+- New rosters pin a model per role: engineers `sonnet`, QA and the integration checker `haiku`; the PM keeps its session's model. Re-running `aiset-init` changes no existing member's model; it says which agents have none.
+- The nudge hook now runs for every tool and in the PM's file too. It blocks a whole-file read (Read without offset/limit, or a lone `cat`) of a file over the roster's `readCap` (default 32 KB) and any whole read of Claude Code session transcripts, with a reason that names the cheaper way (`teammap outline`, the brief's index, offset/limit, the handoff file). `"readCap": 0` / `"contextBudget": 0` turn those parts off.
+- Agent templates: the PM always passes a model for unpinned agents (`opus` only with a reason, never for reading), runs agents in the foreground instead of polling, reads handoffs instead of transcripts, keeps board files short and starts each task in a fresh session. Engineers, QA and the integration checker keep handoffs under ~40 lines, don't wait in `sleep`/`until` loops, and wrap up when the context note comes.
+- The office and the Brain share one parsed copy of each transcript. Project folders of other workspaces are skipped before their file times and subagents are read. Transcripts older than both time windows are dropped from memory; a session stays while one of its subagents is newer (#33).
+
+### Security
+
+- `aiset skills add` rejects skill and connector names, and `--why` text, that could add keys to an agent file's YAML frontmatter (newlines, control characters, quotes, backslashes) or break the section aiset writes there (`<!--`, `-->`); syncing skips such entries already in `roster.json`. `add` and `remove` need `--workspace` when no workspace is found instead of using the most recent one.
+
+### Fixed
+
+- A transcript file rewritten shorter is read again from the start; before, the office kept its old activity and tokens and missed the new lines (#33).
+- A transcript whose last line is 768 KiB or longer no longer adds its file touches to the Brain's counts again on every refresh, and that line shows up in the office (#148).
+- Settings saves names, roles, duties, the team name and the PM command as you type them, without the whitespace around them, or refuses them and says which character or limit is the problem. Characters like `\` and `·` used to be removed, runs of spaces collapsed and long text cut, while the page said "Saved" (#25).
+- The office shows the PM command, and every page the team name, as stored. Quotes, backslashes, backticks and angle brackets used to be left out (#25).
+- Settings errors name the agent they are about (#25).
+- "Custom model id…" with an empty box no longer saves the agent as Default; the save is refused until you type an id or choose another model (#25).
+- Renaming an agent whose name contains `, the ` no longer leaves part of the old name in its file, and `{{...}}` in a name, role, duty or team name is plain text to `aiset-init` (#25).
+- Architecture view: a monorepo's root compose, `.env.example`, GitHub Actions and GitLab CI files are read. Each compose service counts for the folder it builds, so its links, infrastructure and Docker Compose deploy show up on that service (#30).
+- Architecture view: a URL in a compose file, a Kubernetes manifest or an `.env.example` links to the service its host names. Nothing else of the value is kept. Eureka, CORS, redirect and callback settings are not calls and give no link (#30).
+- Architecture view: Kubernetes hosts such as `orders.default.svc.cluster.local` are recognized as the service `orders` (#30).
+- Architecture view: a `package.json` in a subfolder no longer turns a backend into a frontend when the service's code is mainly Python, Java, Go or the like, or when the only manifest in its root names a backend framework. The same goes for a Node server whose root `package.json` has a server framework in its `dependencies` and no web one (#30).
+- Architecture view: the `*.txt` files under `requirements/` are read, and `-r` includes are followed. A constraints file installs nothing: `-c` is not followed, a file or folder under `requirements/` with "constraint" in its name is skipped, and a `requirements-constraints.txt` is no longer read either (#30).
 
 ## [0.3.2] - 2026-12-04
 
