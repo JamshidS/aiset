@@ -196,6 +196,7 @@ class Transcript:
         self.totals = Counter()
         self.model = None  # family of the latest message
         self.context = 0  # prompt size of the latest message
+        self.peak = 0  # the largest prompt so far
         self.files = Counter()  # (op, path) -> count, op is "read" or "edit"
         self.trail = deque(maxlen=200)  # structured tool steps for the Brain's live view
         # task attribution (see TASK_ID): a subagent belongs to the task in its prompt, or else to the
@@ -229,12 +230,15 @@ class Transcript:
                     i = data.rfind(marker)
                     if i != -1:
                         self._parse(data[data.rfind(b"\n", 0, i) + 1 : data.find(b"\n", i)])
-                if self.kind == "sub":
+                # the tail starts at a record and holds the last complete one, however long that is
+                last = data.rfind(b"\n")
+                start = data.find(b"\n", len(data) - TAIL_BYTES) + 1
+                if not 0 < start <= last:
+                    start = data.rfind(b"\n", 0, max(last, 0)) + 1
+                head, chunk = data[:start], data[start:]
+                if self.kind == "sub" and head:
                     self._parse(data[: data.find(b"\n")], first_only=True)
-                chunk = data[-TAIL_BYTES:]
-                chunk = chunk[chunk.find(b"\n") + 1 :]
                 # the head isn't replayed into events, but its tokens and file touches still count
-                head = data[: len(data) - len(chunk)]
                 for line in head.splitlines():
                     if b'"usage"' in line and b'"type":"assistant"' in line:
                         try:
@@ -244,15 +248,14 @@ class Transcript:
                         self._take_assistant(d)
                 for name, path in FILE_OP_RE.findall(head):
                     self.files[(FILE_OPS[name.decode()], path.decode("utf-8", "replace"))] += 1
+                self.offset = start
             else:
                 f.seek(self.offset)
                 chunk = f.read()
-        end = chunk.rfind(b"\n")
-        if end == -1:
-            return
-        for line in chunk[: end + 1].splitlines():
+        end = chunk.rfind(b"\n") + 1
+        for line in chunk[:end].splitlines():
             self._parse(line)
-        self.offset = st.st_size - (len(chunk) - end - 1)
+        self.offset += end
         self.size = st.st_size
 
     def _take_usage(self, d):
@@ -277,6 +280,7 @@ class Transcript:
         self.usage[key] = row
         self.model = fam
         self.context = row[1] + row[2] + row[3]
+        self.peak = max(self.peak, self.context)
 
     def _switch_task(self, tid):
         for k, v in self.task_of.items():
@@ -848,6 +852,15 @@ def add_tokens(items):
     return {**{k: v for k, v in out.items() if not k.startswith("model:")}, "byModel": by_model}
 
 
+CONTEXT_BUDGET = 150_000  # tokens per turn; nudge.py tells an agent past it to wrap up, the office flags it
+
+
+def context_budget(roster):
+    """roster.json "contextBudget" (0 turns the warning off), else CONTEXT_BUDGET."""
+    v = (roster or {}).get("contextBudget", CONTEXT_BUDGET)
+    return v if isinstance(v, int) and not isinstance(v, bool) and v >= 0 else CONTEXT_BUDGET
+
+
 class Office:
     def __init__(self, roster, hours=12):
         self.roster = roster
@@ -1070,6 +1083,7 @@ class Office:
             "members": members, "contractors": contractors[:12], "sessions": sessions[:10],
             "tasks": tasks[:60], "feed": feed[:120], "boards": board_list, "pmTasks": pm_tasks[:30],
             "helpers": self.roster.get("helpers"),
+            "contextBudget": context_budget(self.roster),
         }
 
     def detail(self, key):
