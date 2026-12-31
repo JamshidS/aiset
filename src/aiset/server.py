@@ -220,7 +220,7 @@ class Handler(BaseHTTPRequestHandler):
             with self.lock:
                 data = archmap.get(0 if q.get("refresh") else 60)
             if path.endswith("mermaid"):
-                return self._send(200, archmap.mermaid(data, bool(q.get("all"))).encode(), "text/plain; charset=utf-8")
+                return self._send(200, archmap.mermaid(data, bool(q.get("all"))).encode(errors="replace"), "text/plain; charset=utf-8")
             return self._send(200, json.dumps(data).encode(), "application/json")
         if path == "/api/settings":
             with self.lock:
