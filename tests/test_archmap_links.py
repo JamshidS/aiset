@@ -10,6 +10,7 @@ from unittest.mock import patch
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "src"))
 
 from aiset import archmap  # noqa: E402
+from aiset.server import Handler  # noqa: E402
 
 COMPOSE = """\
 x-shared: &shared
@@ -759,6 +760,41 @@ class RequirementsTest(Workspace):
             self.build()
 
             self.assertEqual(self.components("linked"), {"kafka": "declared"})
+
+
+class NameNotUtf8Test(Workspace):
+    """On Linux a name can hold any bytes; Python reads those that are not UTF-8 as lone surrogates."""
+
+    def setUp(self):
+        super().setUp()
+        self.monorepo("api")
+        try:
+            self.write("api/caf\udce9.txt")
+            self.write("caf\udce9/requirements.txt", "fastapi\n")
+        except OSError:
+            self.skipTest("this file system takes no such name")
+        for name, value in (("CODE_ROOT", self.root), ("CACHE_FILE", os.path.join(self.root, "cache", "arch.json"))):
+            patcher = patch.object(archmap, name, value)
+            patcher.start()
+            self.addCleanup(patcher.stop)
+
+    def test_the_map_is_built_and_kept_until_the_file_changes(self):
+        with patch.object(archmap, "_frontend_links", return_value=[]):
+            data = archmap.cached()
+            self.assertEqual({r["id"] for r in data["repos"]}, {"api", "caf\udce9"})
+            with patch.object(archmap, "build", side_effect=AssertionError("built again")):
+                self.assertEqual(archmap.cached(), data)
+        self.write("api/caf\udce9.txt", "changed")
+        self.assertNotEqual(archmap.fingerprint(), data["fingerprint"])
+
+    def test_the_page_gets_the_mermaid_text(self):
+        handler, sent = Handler.__new__(Handler), []
+        handler.port, handler.path, handler.headers = 8765, "/api/arch/mermaid", {"Host": "127.0.0.1:8765"}
+        handler._send = lambda code, body, ctype: sent.append((code, body.decode("utf-8")))
+        with patch.object(archmap, "get", return_value=self.build()):
+            handler.do_GET()
+        self.assertEqual(sent[0][0], 200)
+        self.assertIn('"caf?<br/>', sent[0][1])
 
 
 if __name__ == "__main__":
