@@ -142,6 +142,10 @@ The floor is drawn isometrically by default (rooms, desks, seated bots, a whiteb
 
 - **Tokens and models**: each desk, task card and drawer shows the model (opus/sonnet/haiku) and the tokens used (fresh input, cache write, cache read, output) plus the current context size. Next to the tokens is an estimated cost at Anthropic list prices (`PRICES` in `core.py`); cache writes are priced by their TTL, since subagents write a 5 minute cache and lead sessions a 1 hour one. Most of a task's cost is usually cache writes, not the far larger cache-read token count. The top bar totals the team (the PM and the agents it assigned) and all sessions. A task card says "inherited" when the lead didn't choose a model, and shows the PM's `MODEL:` reason when it did.
 
+## The terminal view (`aiset-floor`, optional)
+
+A separate Go program in `tui/` that shows the agents of every workspace in the terminal, without the office running. It lists who is working, who assigned it, and each command with its output; `o` opens a view with a desk per agent, their hand-overs and the machine's load. Commands and outputs are shown unredacted, so take care when you share your screen. Build steps, keys and what each system supports are in [tui/README.md](../tui/README.md).
+
 ## The Brain (`/brain`)
 
 A graph of what the team knows and touched, with the same items as a tree on the side:

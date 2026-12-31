@@ -52,6 +52,27 @@ jobs:
       - run: python -m compileall -q src/aiset eval tests
       - run: python -m unittest discover -s tests -v
 
+  tui:
+    name: Terminal view (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest, macos-latest]
+    defaults:
+      run:
+        working-directory: tui
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-go@v6
+        with:
+          go-version-file: tui/go.mod
+          cache-dependency-path: tui/go.sum
+      - run: go vet ./...
+      - run: go test -v ./...
+      - run: go build -o aiset-floor${{ matrix.os == 'windows-latest' && '.exe' || '' }} .
+      - run: ./aiset-floor --once
+
   package:
     name: Build and smoke-test the package
     runs-on: ubuntu-latest

@@ -157,6 +157,7 @@ Services, databases and the calls between them, each backed by a file and line. 
 | **Architecture** | Static map of frontends, APIs, workers and infrastructure (PostgreSQL, MongoDB, Redis, RabbitMQ, Kafka, Keycloak and more), with evidence for every link. Exports Mermaid. |
 | **Settings** | Names, roles, colours, duties and the **model per agent**: put routine work on Sonnet or Haiku, keep Opus where it matters. |
 | **teammap** | Code-aware research for agents and people: endpoint → handler → frontend callers, change impact, relevant context for a task, test-failure triage. |
+| **Terminal view** (optional) | `aiset-floor`: every running agent in the terminal, with its commands, hand-overs, processes and the machine's load. A separate Go program; see [tui/README.md](tui/README.md). |
 | **Launchers** | `aiset-init` writes a `<team>-pm` command, so the PM is one word away from any folder. |
 
 <br>
