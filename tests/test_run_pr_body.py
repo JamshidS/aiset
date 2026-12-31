@@ -91,8 +91,91 @@ class NeutralizeTest(unittest.TestCase):
         self.assertEqual(neutralize("&#64;bob &commat;bob &num;5 &amp; &lt;"),
                          "&amp;`#64`;bob &amp;commat;bob &amp;num;5 &amp; &lt;")
 
+    def test_reference_adjacent_to_stray_backtick(self):
+        self.assertEqual(neutralize("`#9 x"), "\\` `#9` x")
+        self.assertEqual(neutralize("`@bob x"), "\\` `@bob` x")
+        self.assertEqual(neutralize("``#9 x"), "\\`\\` `#9` x")
+        for text in ("`#9 x", "`@bob x", "``#9 x"):
+            once = neutralize(text)
+            self.assertEqual(neutralize(once), once, text)
+
+    def test_fences_in_blockquotes_and_lists_with_blank_lines(self):
+        self.assertEqual(neutralize("> ```\n>\n> @bob\n> ```"), "> ```\n>\n> `@bob`\n> ```")
+        self.assertEqual(
+            neutralize("> ```\n> @bob\n>\n> fixes #5\n> ```"),
+            "> ```\n> `@bob`\n>\n> fixes `#5`\n> ```",
+        )
+        self.assertEqual(neutralize("- ```\n\n@bob\n  ```"), "- ```\n\n`@bob`\n  ```")
+        self.assertEqual(neutralize("- ```\n@bob\n\nfixes #5\n```"), "- ```\n`@bob`\n\nfixes `#5`\n```")
+
 
 class RenderPrBodyTest(unittest.TestCase):
+    def test_golden_fixture(self):
+        fixture_path = os.path.join(os.path.dirname(os.path.abspath(__file__)), "fixtures", "run", "pr_body.md")
+        with open(fixture_path, encoding="utf-8") as f:
+            expected = f.read()
+        full = PrInput(
+            repo="JamshidS/aiset",
+            number=123,
+            title="Crash on empty roster",
+            acs=(
+                AcItem("AC-1", "`aiset` starts with 0 members", 4),
+                AcItem("AC-2", "a test covers it", 5),
+                AcItem("AC-3", "works on Windows", 6),
+                AcItem("AC-4", "rejects negative ports", 7),
+                AcItem("AC-5", "logs startup time", 8),
+                AcItem("AC-6", "handles read-only config", 9),
+                AcItem("AC-7", "skips unrelated repo bug", 10),
+            ),
+            verdicts={
+                "AC-1": Verdict("AC-1", "pass", "`python -m unittest tests.test_core`", "handoff/tester.md", 1),
+                "AC-2": Verdict("AC-2", "done", "tests/test_core.py:300", "handoff/root.md", 2),
+                "AC-4": Verdict("AC-4", "fail", "returned 0", "handoff/tester.md", 3),
+                "AC-5": Verdict("AC-5", "untested", "no timer hook", "handoff/tester.md", 4),
+                "AC-6": Verdict("AC-6", "blocked", "needs root fs", "handoff/tester.md", 5),
+                "AC-7": Verdict("AC-7", "not-mine", "out of scope", "handoff/root.md", 6),
+            },
+            summary="Handled an empty roster without crashing.",
+            tester_status="pass",
+            checks=("- `python -m unittest discover -s tests`: 412 passed",),
+            open_claims=(
+                Claim("S", "Hooks apply to subagents.", "", 2),
+                Claim("?", "Behaviour with an empty roster file.", "", 3),
+            ),
+            claim_counts={"V": 12, "S": 1, "?": 1},
+            cost="$4.12 · 1.93M tokens (estimated at API list prices)",
+            board="2026-10-29-issue-123-crash-on-empty-roster",
+            branch="aiset/issue-123-crash-on-empty-roster",
+        )
+        self.assertEqual(render_pr_body(full), expected)
+
+    def test_verdict_statuses_wording_and_checkboxes(self):
+        acs = (
+            AcItem("AC-1", "one", 1),
+            AcItem("AC-2", "two", 2),
+            AcItem("AC-3", "three", 3),
+            AcItem("AC-4", "four", 4),
+            AcItem("AC-5", "five", 5),
+            AcItem("AC-6", "six", 6),
+            AcItem("AC-7", "seven", 7),
+        )
+        verdicts = {
+            "AC-1": Verdict("AC-1", "pass", "ok", "handoff/tester.md", 1),
+            "AC-2": Verdict("AC-2", "done", "file.py:1", "handoff/root.md", 2),
+            "AC-3": Verdict("AC-3", "fail", "boom", "handoff/tester.md", 3),
+            "AC-4": Verdict("AC-4", "untested", "skipped", "handoff/tester.md", 4),
+            "AC-5": Verdict("AC-5", "blocked", "needs env", "handoff/tester.md", 5),
+            "AC-6": Verdict("AC-6", "not-mine", "other repo", "handoff/root.md", 6),
+        }
+        body = render_pr_body(pr(acs=acs, verdicts=verdicts))
+        self.assertIn("- [x] **AC-1** one: pass · ok", body)
+        self.assertIn("- [ ] **AC-2** two: done, not verified · file.py:1", body)
+        self.assertIn("- [ ] **AC-3** three: fail · boom", body)
+        self.assertIn("- [ ] **AC-4** four: untested · skipped", body)
+        self.assertIn("- [ ] **AC-5** five: blocked · needs env", body)
+        self.assertIn("- [ ] **AC-6** six: open (no verdict)", body)
+        self.assertIn("- [ ] **AC-7** seven: open (no verdict)", body)
+
     def test_sections_in_order(self):
         body = render_pr_body(pr())
         self.assertTrue(body.startswith("Closes #123\n\n" + NOTE))
@@ -114,14 +197,30 @@ class RenderPrBodyTest(unittest.TestCase):
     def test_empty_parts(self):
         body = render_pr_body(pr(summary="", acs=(), verdicts={}, tester_status=None, checks=(), open_claims=()))
         self.assertIn("(no summary written)", body)
+        self.assertIn("(no acceptance criteria)", body)
         self.assertIn("No tester report.", body)
         self.assertNotIn("## Assumptions", body)
+        self.assertIn("Claims: 3 verified · 1 assumed · 0 open", body)
 
     def test_capped_with_closes_kept(self):
         body = render_pr_body(pr(summary="x" * 100000))
-        self.assertLessEqual(len(body), MAX_CHARS + 1)
-        self.assertTrue(body.startswith("Closes #123"))
-        self.assertIn("[truncated; the full report is on the board]", body)
+        self.assertLessEqual(len(body), MAX_CHARS)
+        self.assertTrue(body.startswith("Closes #123\n\n"))
+        self.assertTrue(body.endswith("[truncated; the full report is on the board]\n"))
+
+    def test_capped_at_line_boundary(self):
+        lines = [f"line-{i:04d} " + ("a" * 90) for i in range(1000)]
+        body = render_pr_body(pr(summary="\n".join(lines)))
+        self.assertLessEqual(len(body), MAX_CHARS)
+        self.assertTrue(body.startswith("Closes #123\n\n"))
+        marker = "\n\n[truncated; the full report is on the board]\n"
+        self.assertTrue(body.endswith(marker))
+        kept_lines = body[: -len(marker)].splitlines()
+        # Every kept summary line must be intact (not sliced mid-line).
+        summary_lines = [ln for ln in kept_lines if ln.startswith("line-")]
+        self.assertTrue(summary_lines)
+        for idx, ln in enumerate(summary_lines):
+            self.assertEqual(ln, lines[idx])
 
 
 if __name__ == "__main__":

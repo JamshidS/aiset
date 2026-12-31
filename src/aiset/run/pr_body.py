@@ -28,7 +28,7 @@ TRUNCATED = "\n\n[truncated; the full report is on the board]"
 _FENCE_OPEN = re.compile(r"^ {0,3}(`{3,}|~{3,})(.*)$")
 _FENCE_CLOSE = re.compile(r"^ {0,3}(`{3,}|~{3,})[ \t]*$")
 _CODE_SPAN = re.compile(r"(?<![`\\])(`+)(?!`)(.+?)(?<!`)\1(?!`)", re.S)
-_BLANK_LINE = re.compile(r"(\n[ \t]*\n)")
+_BLANK_LINE = re.compile(r"(\n(?:[ \t]*>[ \t]*)*[ \t]*\n)")
 _ENTITY = re.compile(r"&(?!(?:lt|gt|amp|quot|apos|nbsp);)(?=#?[A-Za-z0-9]+;)", re.I)
 _TAG = re.compile(r"<(?=[A-Za-z/!?])")
 _REF = re.compile(
@@ -43,7 +43,30 @@ _REF = re.compile(
 
 def _plain(text: str) -> str:
     text = _TAG.sub("&lt;", _ENTITY.sub("&amp;", text))
-    return _REF.sub(lambda m: f"`{m.group(0)}`", text)
+    out, pos = [], 0
+    for m in _REF.finditer(text):
+        before = text[pos:m.start()]
+        tick_end = len(before)
+        tick_start = tick_end
+        while tick_start > 0 and before[tick_start - 1] == "`":
+            tick_start -= 1
+        if tick_start < tick_end:
+            bs = 0
+            i = tick_start - 1
+            while i >= 0 and before[i] == "\\":
+                bs += 1
+                i -= 1
+            if bs % 2 == 0:
+                out.append(before[:tick_start])
+                out.append("\\`" * (tick_end - tick_start))
+                out.append(f" `{m.group(0)}`")
+                pos = m.end()
+                continue
+        out.append(before)
+        out.append(f"`{m.group(0)}`")
+        pos = m.end()
+    out.append(text[pos:])
+    return "".join(out)
 
 
 def _paragraph(text: str) -> str:
@@ -127,7 +150,12 @@ def render_pr_body(pr: PrInput) -> str:
               "", "## Cost", neutralize(pr.cost), "",
               f"<sub>Board `{pr.board}` · branch `{pr.branch}`</sub>"]
     body = "\n".join(parts)
-    room = MAX_CHARS - len(closes) - 2
+    room = MAX_CHARS - len(closes) - 3
     if len(body) > room:
-        body = body[:room - len(TRUNCATED)] + TRUNCATED
+        limit = room - len(TRUNCATED)
+        cut = body.rfind("\n", 0, max(limit, 0) + 1)
+        if cut >= 0:
+            body = body[:cut] + TRUNCATED
+        else:
+            body = body[:max(limit, 0)] + TRUNCATED
     return f"{closes}\n\n{body}\n"
