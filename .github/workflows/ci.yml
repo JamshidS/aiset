@@ -64,7 +64,7 @@ jobs:
         working-directory: tui
     steps:
       - uses: actions/checkout@v7
-      - uses: actions/setup-go@v6
+      - uses: actions/setup-go@v7
         with:
           go-version-file: tui/go.mod
           cache-dependency-path: tui/go.sum
@@ -106,7 +106,7 @@ jobs:
           test -f /tmp/ws/.claude/agents/pm.md
           /tmp/venv/bin/aiset --help > /dev/null
           cd /tmp/ws && /tmp/venv/bin/teammap index
-      - uses: actions/setup-go@v6
+      - uses: actions/setup-go@v7
         with:
           go-version-file: tui/go.mod
           cache-dependency-path: tui/go.sum
