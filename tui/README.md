@@ -9,19 +9,14 @@ what each agent is doing right now, and every command with its full input and ou
 
 The screenshots show invented data.
 
-It runs on Linux, macOS and Windows. Building it needs [Go](https://go.dev/dl/); use any folder on your `PATH`:
-
 ```sh
-cd tui
-go build -o ~/.local/bin/aiset-floor .                    # Linux, macOS
-go build -o "$env:USERPROFILE\.local\bin\aiset-floor.exe" . # Windows (PowerShell)
-```
-
-```sh
+pipx install aiset-cli   # or: pip install aiset-cli
 aiset-floor              # the interface (press ? for keys)
 aiset-floor --once       # print the current state and exit
 aiset-floor --hours 48   # look further back for closed sessions
 ```
+
+It comes with the package on Windows, Linux and macOS 13 or newer (64-bit Intel/AMD and ARM), so you don't need Go.
 
 Press `o` for the **workspace view**: a desk per agent (current work, process, CPU core, real memory addresses),
 the hand-overs between agents (assignments, messages, reports, files one wrote and another read), and the
@@ -57,3 +52,17 @@ It never changes your sessions or projects, and doesn't need the aiset office to
 
 Costs are estimates. The price table in `transcript.go` mirrors `src/aiset/core.py`; a model missing from it
 is priced as the newest known model of its family. Commands and outputs are shown unredacted.
+
+## Build from source
+
+If `aiset-floor` is missing after installing, there is no prebuilt program for your system (or you installed from a
+clone). With [Go](https://go.dev/dl/), from a clone of this repository:
+
+```sh
+cd tui
+go build -o aiset-floor .        # Linux, macOS
+go build -o aiset-floor.exe .    # Windows
+```
+
+Move it to a folder on your `PATH`. Delete that copy if you later install a package that includes `aiset-floor`:
+it isn't updated with the package, and pipx doesn't replace a file it didn't create.

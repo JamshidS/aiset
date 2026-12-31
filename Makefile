@@ -30,11 +30,11 @@ test: ## run the tests
 	$(PYTHON) -m unittest discover -s tests
 
 check: ## compile everything, then run the tests
-	$(PYTHON) -m compileall -q $(SRC) eval tests
+	$(PYTHON) -m compileall -q $(SRC) eval tests tools
 	$(PYTHON) -m unittest discover -s tests
 
 lint: ## ruff, as CI runs it (pip install ruff)
-	$(PYTHON) -m ruff check src tests eval
+	$(PYTHON) -m ruff check src tests eval tools
 
 office: ## open the office (WS= optional: without it, the workspace you're in or the default team)
 	$(PYTHON) $(SRC)/server.py $(ws_flag) --port $(PORT)

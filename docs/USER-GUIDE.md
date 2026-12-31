@@ -9,7 +9,7 @@ Detailed setup, office views, research tools, and settings.
 Python 3.9+. The Python package has no third-party runtime dependencies. Repository discovery uses Git; TypeScript indexing also requires Node.js and a TypeScript installation. Creating and running agent sessions requires Claude Code. From this folder:
 
 ```sh
-pipx install aiset-cli    # adds the commands aiset, aiset-init and teammap (from a clone: pip install -e .)
+pipx install aiset-cli    # adds the commands aiset, aiset-init, teammap and aiset-floor (from a clone: pip install -e ., without aiset-floor)
 ```
 
 Check which version is installed with `aiset --version` (also `aiset-init --version`, `teammap --version`); it doesn't start the office or touch a workspace.
@@ -142,9 +142,14 @@ The floor is drawn isometrically by default (rooms, desks, seated bots, a whiteb
 
 - **Tokens and models**: each desk, task card and drawer shows the model (opus/sonnet/haiku) and the tokens used (fresh input, cache write, cache read, output) plus the current context size. Next to the tokens is an estimated cost at Anthropic list prices (`PRICES` in `core.py`); cache writes are priced by their TTL, since subagents write a 5 minute cache and lead sessions a 1 hour one. Most of a task's cost is usually cache writes, not the far larger cache-read token count. The top bar totals the team (the PM and the agents it assigned) and all sessions. A task card says "inherited" when the lead didn't choose a model, and shows the PM's `MODEL:` reason when it did.
 
-## The terminal view (`aiset-floor`, optional)
+## The terminal view (`aiset-floor`)
 
-A separate Go program in `tui/` that shows the agents of every workspace in the terminal, without the office running. It lists who is working, who assigned it, and each command with its output; `o` opens a view with a desk per agent, their hand-overs and the machine's load. Commands and outputs are shown unredacted, so take care when you share your screen. Build steps, keys and what each system supports are in [tui/README.md](../tui/README.md).
+```sh
+pipx install aiset-cli    # or: pip install aiset-cli
+aiset-floor
+```
+
+It shows the agents of every workspace in the terminal, without the office running. It lists who is working, who assigned it, and each command with its output; `o` opens a view with a desk per agent, their hand-overs and the machine's load. Commands and outputs are shown unredacted, so take care when you share your screen. It comes with the package on Windows, Linux and macOS 13 or newer (64-bit Intel/AMD and ARM); elsewhere the command is missing and you can [build it from source](../tui/README.md#build-from-source). Keys and what each system supports are in [tui/README.md](../tui/README.md).
 
 ## The Brain (`/brain`)
 

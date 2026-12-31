@@ -49,7 +49,8 @@ Without Make: `python -m unittest discover -s tests`.
 |---|---|
 | `src/aiset/` | the package: dashboard server, `aiset-init`, `teammap`, Brain and architecture maps |
 | `src/aiset/static/`, `templates/` | dashboard front end and agent templates |
-| `tui/` | `aiset-floor`, the optional terminal view: a separate Go module (`cd tui && go vet ./... && go test ./...`) |
+| `tui/` | `aiset-floor`, the terminal view: a separate Go module (`cd tui && go vet ./... && go test ./...`) |
+| `tools/` | `build_wheels.py`: the release's wheels per system, with `aiset-floor` compiled in |
 | `tests/` | `unittest` tests and fixtures |
 | `eval/` | research-tool evaluation scripts (`make eval-agent` spends model tokens) |
 | `docs/` | user guide, feature inventory, research results |
