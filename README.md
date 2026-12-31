@@ -166,6 +166,8 @@ Services, databases and the calls between them, each backed by a file and line. 
 | Command | What it does |
 |---|---|
 | `aiset-init <folder> [--team NAME]` | Detect stacks, generate the roster, agents and brief stubs in `<folder>/.claude/`. Engineers start on Sonnet, QA and the integration checker on Haiku. Safe to re-run: keeps your names and models, adds new repos (`--default-models` fills in missing models). |
+| `aiset-init --list` | Show registered teams and their folders, newest first. |
+| `aiset-init --forget TEAM` | Remove a registration and its generated launcher. The workspace stays on disk. |
 | `<team>-pm` | Start the PM in its workspace from anywhere. The office footer suggests this command when its launcher is on `PATH`. Extra arguments go to Claude Code, e.g. `shop-pm --model sonnet`. |
 | `aiset [--workspace FOLDER\|TEAM]` | Open the office. Without `--workspace`: the workspace you're in, else the team you set up most recently. |
 | `aiset skills` · `inventory` · `search` · `add` · `remove` | Which skills and connectors (MCP) each agent may use. The PM manages it per project, with the token cost in view, and asks you before installing anything. |
