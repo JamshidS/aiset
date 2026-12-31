@@ -39,7 +39,7 @@ aiset-init ~/work/shop --team shop                 # scan the repos, generate th
 shop-pm                                            # talk to your PM, from any folder
 ```
 
-Then open the office in a second terminal with `aiset` and visit **http://127.0.0.1:8765**.
+Then open the office in a second terminal with `aiset` and visit **http://127.0.0.1:8765**, or stay in the terminal with `aiset-floor`.
 
 Give the PM its first task:
 
@@ -157,7 +157,7 @@ Services, databases and the calls between them, each backed by a file and line. 
 | **Architecture** | Static map of frontends, APIs, workers and infrastructure (PostgreSQL, MongoDB, Redis, RabbitMQ, Kafka, Keycloak and more), with evidence for every link. Exports Mermaid. |
 | **Settings** | Names, roles, colours, duties and the **model per agent**: put routine work on Sonnet or Haiku, keep Opus where it matters. |
 | **teammap** | Code-aware research for agents and people: endpoint → handler → frontend callers, change impact, relevant context for a task, test-failure triage. |
-| **Terminal view** (optional) | `aiset-floor`: every running agent in the terminal, with its commands, hand-overs, processes and the machine's load. A separate Go program; see [tui/README.md](tui/README.md). |
+| **Terminal view** | `aiset-floor`: every running agent in the terminal, with its commands, hand-overs, processes and the machine's load. Installed with `aiset-cli`; see [tui/README.md](tui/README.md). |
 | **Launchers** | `aiset-init` writes a `<team>-pm` command, so the PM is one word away from any folder. |
 
 <br>
