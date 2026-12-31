@@ -1,21 +1,21 @@
 """P1b issue snapshot: `render_issue_md(issue, ...) -> IssueSnapshot`, the untrusted `issue.md` on the board.
 
-STUB: the fixed header, the fields in fences and the trusted-comment filter are here; size limits, truncation
-markers, the "hidden content" line, P1a counts and the exact layout are not. `fence_for` is complete because
-a fence the body can close is a security bug, not a missing feature. The full rules are the contributor
-issue: board 2026-10-29-aiset-run-design, issues/02-p1b-issue-snapshot.md, interfaces.md "P1b".
-Keep the signatures.
+Every text field goes through `visible_text`, is cut to its limit and stands in a fence it can't close.
+Comments are shown only from people with write access, the newest `limits.comments` of them.
 """
 from __future__ import annotations
 
 import hashlib
 import re
+from collections import Counter
 from dataclasses import dataclass
 
 from .sanitize import visible_text
 from .datatypes import IssueSnapshot
 
 TRUSTED = ("OWNER", "MEMBER", "COLLABORATOR")
+HIDDEN = (("html_comment", "HTML comment"), ("format", "zero-width/format character"), ("tag", "tag character"),
+          ("control", "control character"), ("private", "private-use character"))  # wording and order of the line
 
 
 @dataclass(frozen=True)
@@ -44,11 +44,38 @@ def _login(who) -> str:
     return (who or {}).get("login") or "ghost"
 
 
+def _hidden_line(counts) -> str:
+    return "- hidden content: " + ", ".join(
+        f"{counts[k]} {what}{'' if counts[k] == 1 else 's'}" for k, what in HIDDEN if counts.get(k))
+
+
 def render_issue_md(issue: dict, *, repo: str, fetched_at: str, include_comments: bool = False,
                     limits: Limits = LIMITS) -> IssueSnapshot:
+    counts = Counter()
+    truncated = []
+
+    def shown(text, limit, name):
+        v = visible_text(text or "")
+        counts.update(v.counts)
+        if len(v.text) <= limit:
+            return v.text
+        truncated.append(name)
+        return f"{v.text[:limit]}\n[truncated: {len(v.text) - limit} more characters]"
+
     raw_body = issue.get("body") or ""
-    title = visible_text(issue.get("title") or "").text
-    body = visible_text(raw_body).text or "(no description)"
+    fields = ["", "## Title", "", _fenced(shown(issue.get("title"), limits.title, "title")),
+              "", "## Body", "", _fenced(shown(raw_body, limits.body, "body") or "(no description)")]
+    if include_comments:
+        trusted = [c for c in issue.get("comments") or [] if c.get("authorAssociation") in TRUSTED]
+        last = trusted[max(0, len(trusted) - limits.comments):]
+        fields += ["", f"## Comments ({len(last)} shown: owner, member and collaborator comments only)", ""]
+        for i, c in enumerate(last):
+            fields += [f"### @{_login(c.get('author'))} ({c.get('authorAssociation')}) {c.get('createdAt') or ''}", "",
+                       _fenced(shown(c.get("body"), limits.comment, f"comment:{i}")), ""]
+        if not last:
+            fields.append("(none)")
+        if len(last) < len(trusted):
+            truncated.append("comments")
     labels = ", ".join(l.get("name", "") for l in issue.get("labels") or [])
     lines = [
         f"# Issue snapshot: {repo}#{issue.get('number')} (untrusted)",
@@ -62,16 +89,9 @@ def render_issue_md(issue: dict, *, repo: str, fetched_at: str, include_comments
         f"- labels: {labels}",
         f"- updated: {issue.get('updatedAt') or ''}",
         f"- fetched: {fetched_at}",
-        "", "## Title", "", _fenced(title),
-        "", "## Body", "", _fenced(body),
     ]
-    if include_comments:
-        trusted = [c for c in issue.get("comments") or [] if c.get("authorAssociation") in TRUSTED]
-        lines += ["", f"## Comments ({len(trusted)} shown: owner, member and collaborator comments only)", ""]
-        for c in trusted:
-            lines += [f"### @{_login(c.get('author'))} ({c.get('authorAssociation')}) {c.get('createdAt') or ''}", "",
-                      _fenced(visible_text(c.get("body") or "").text), ""]
-        if not trusted:
-            lines.append("(none)")
+    if counts:
+        lines.append(_hidden_line(counts))
     sha = hashlib.sha256(raw_body.encode("utf-8")).hexdigest() if raw_body else ""
-    return IssueSnapshot(markdown="\n".join(lines).rstrip("\n") + "\n", counts={}, truncated=(), body_sha256=sha)
+    return IssueSnapshot(markdown="\n".join(lines + fields).rstrip("\n") + "\n", counts=dict(counts),
+                         truncated=tuple(truncated), body_sha256=sha)

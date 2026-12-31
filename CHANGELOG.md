@@ -13,6 +13,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 - `aiset usage [--days N] [--top N] [--json] [--workspace W]` shows where the team's tokens went: cost by agent and model, the most expensive runs (with turns and peak context) and tasks, and what to change (runs past the context budget, Opus on reading and checking, long lead sessions, agents with no pinned model). It reads the same transcripts as the office and changes nothing.
 - Context budget: the nudge hook notes, once at the roster's `contextBudget` (default 150k tokens per turn) and again at twice that, that the agent should write its handoff and finish (the PM: update the board and suggest a fresh session). The office marks desks over the budget with ⚠ ctx.
 - `aiset-init --default-models` gives every member without a model its role's default.
+- The `issue.md` that `aiset run` writes says how many HTML comments and hidden characters the issue has and, with `--comments`, shows the last 10 comments of people with write access. It cuts a title over 200 characters, a body over 20,000 and a comment over 4,000, with a `[truncated: N more characters]` line. Before the first question, `aiset run` lists what was cut (#113).
 
 ### Changed
 
