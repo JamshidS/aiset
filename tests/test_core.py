@@ -364,6 +364,31 @@ class TranscriptRefreshTest(unittest.TestCase):
         self.assertIn("Reading tail.py", texts)
         self.assertEqual(transcript.offset, os.path.getsize(self.path))
 
+    def test_a_record_that_fills_the_tail_is_counted_once(self):
+        # the last complete record, or an unfinished one, can be longer than the tail that is replayed
+        records = [assistant("m1", 10, read_call("t1", "/repo/a.py")), assistant("m2", 20, read_call("t2", "/repo/b.py")),
+                   assistant("m3", 30, [{"type": "text", "text": "x" * 900}]), assistant("m4", 40, read_call("t4", "/repo/c.py"))]
+        data = "".join(records)
+        self.write(data, "w")
+        whole = self.transcript()
+        with mock.patch.object(core, "TAIL_BYTES", 600):
+            for first in range(1, len(data) + 1):
+                with self.subTest(first_read=first):
+                    self.write(data[:first], "w")
+                    transcript = self.transcript()
+                    complete = data[:first].count("\n")
+                    self.assertEqual(transcript.offset, len("".join(records[:complete])))
+                    self.assertEqual(sum(transcript.files.values()), min(complete, 2) + (complete == 4))
+                    self.assertEqual(transcript.last is None, complete == 0)
+
+                    before = {**vars(transcript), "files": dict(transcript.files), "events": list(transcript.events)}
+                    transcript.refresh()
+                    self.assertEqual({**vars(transcript), "events": list(transcript.events)}, before)
+
+                    self.write(data[first:])
+                    transcript.refresh()
+                    self.assertEqual((transcript.files, transcript.totals, transcript.last), (whole.files, whole.totals, whole.last))
+
     def test_file_rewritten_shorter_is_read_again_from_the_start(self):
         self.write(assistant("m1", 10, read_call("t1", "/repo/old.py")) + assistant("m2", 20) + assistant("m3", 30), "w")
         transcript = self.transcript()
