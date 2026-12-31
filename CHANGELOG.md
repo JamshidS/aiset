@@ -27,6 +27,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 ### Fixed
 
 - A transcript file rewritten shorter is read again from the start; before, the office kept its old activity and tokens and missed the new lines (#33).
+- A transcript whose last line is 768 KiB or longer no longer adds its file touches to the Brain's counts again on every refresh, and that line shows up in the office (#148).
 - Settings saves names, roles, duties, the team name and the PM command as you type them, without the whitespace around them, or refuses them and says which character or limit is the problem. Characters like `\` and `·` used to be removed, runs of spaces collapsed and long text cut, while the page said "Saved" (#25).
 - The office shows the PM command, and every page the team name, as stored. Quotes, backslashes, backticks and angle brackets used to be left out (#25).
 - Settings errors name the agent they are about (#25).
