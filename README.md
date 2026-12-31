@@ -106,6 +106,26 @@ A local dashboard shows **who is doing what, what they read, what it costs**, an
 
 <br>
 
+## Your team, live in the terminal
+
+```sh
+aiset-floor
+```
+
+Every running Claude Code agent on your machine, in every workspace, without opening a browser. It's installed with `aiset-cli`.
+
+Press `o` for the workspace view: a desk per agent with its command and process, the tasks, messages and files they hand each other, and what it all does to your CPU, memory and GPU.
+
+<img src="docs/media/floor-workspace.png" alt="The aiset-floor workspace view in a terminal: a desk per agent with its running command and process, the hand-overs between agents, and CPU, memory and GPU use" width="100%">
+
+The list view follows one agent step by step: its assignment, every command with its full output, tokens and cost.
+
+<img src="docs/media/floor-agents.png" alt="The aiset-floor list view in a terminal: the running agents on the left, the selected agent's status, task, processes and command stream on the right" width="100%">
+
+<sub>Screenshots show demo data. Keys and what each system supports: <a href="tui/README.md">tui/README.md</a>.</sub>
+
+<br>
+
 ## A real run, start to finish
 
 Every frame below comes from **[Beanboard](https://github.com/JamshidS/beanboard)**, a small demo app: three FastAPI services (catalog on PostgreSQL, reviews on MongoDB, insights calling both) and a React UI on Docker Compose. One `aiset-init` turned it into a team of seven. Nothing is staged, and you can [run the same demo yourself](https://github.com/JamshidS/beanboard#try-aiset-on-it) in about five minutes.
