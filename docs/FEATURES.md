@@ -68,9 +68,9 @@ Legend: ✅ works · 🟡 partial / limited · ❌ missing
 
 | Feature | Status | Summary |
 |---|---|---|
-| Repo profile | ✅ | Languages (with their shares), framework, repo type (frontend, gateway, API, service, worker, pipeline, registry, library), stack, how it runs, build and deploy. Python, Node/TypeScript and Java/Kotlin (Spring); per service in a monorepo. |
+| Repo profile | ✅ | Languages (with their shares), framework, repo type (frontend, gateway, API, service, worker, pipeline, registry, library), stack, how it runs, build and deploy. Python, Node/TypeScript and Java/Kotlin (Spring); per service in a monorepo, root compose, GitHub Actions and GitLab CI files included. |
 | Infrastructure components | ✅ | Rule-based detectors: PostgreSQL, MySQL, MongoDB, SQLite, Redis, Celery, RabbitMQ, Kafka, Keycloak, JWT, S3, GCS, MinIO, BigQuery, Elasticsearch, Sentry, Airflow, scheduled jobs, SMTP, WebSocket. With a confidence level and `file:line` evidence. |
-| Cross-service links | 🟡 | Exact: frontend → backend URL match, `@FeignClient`, Zuul/Gateway routes, URLs containing the service name, Eureka registration. Inferred: client class and URL setting name. Queue producer/consumer matching isn't there yet. |
+| Cross-service links | 🟡 | Exact: frontend → backend URL match, `@FeignClient`, Zuul/Gateway routes, URLs naming the service in code, Spring config, compose files, Kubernetes manifests and `.env.example`, Eureka registration. Inferred: client class and URL setting name. Queue producer/consumer matching isn't there yet. |
 | System map | ✅ | Four layers (clients, services, async, infrastructure), arrows coloured by kind, only the related links on selection, evidence panel, open in VS Code. |
 | Mermaid output | ✅ | Exports the map as Mermaid for docs and PRs. |
 | `teammap arch` | ✅ | The same information as short text for agents. |
