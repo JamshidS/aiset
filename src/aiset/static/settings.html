@@ -326,10 +326,21 @@ $("#bulk-go").addEventListener("click", () => {
 $("#save").addEventListener("click", async () => {
   const c = changes(), bad = problem(c);
   if (bad) return toast(bad, true);
+  const sent = JSON.parse(JSON.stringify(draft)), cur = draft;
   $("#save").disabled = true;
   try {
     D = await post({ roster: c });
-    resetDraft(); renderAll();
+    // Rebase onto the saved payload so edits typed while saving stay in the draft as unsaved.
+    resetDraft();
+    if (!same(cur.team, sent.team)) draft.team = cur.team;
+    if (!same(cur.pmCommand, sent.pmCommand)) draft.pmCommand = cur.pmCommand;
+    draft.members.forEach(m => {
+      const was = sent.members.find(x => x.id === m.id), now = cur.members.find(x => x.id === m.id);
+      if (!was || !now) return;
+      for (const k of FIELDS) if (!same(String(now[k] ?? ""), String(was[k] ?? ""))) m[k] = now[k];
+      if (now.custom !== was.custom || !same(String(now.model ?? ""), String(was.model ?? ""))) m.custom = now.custom;
+    });
+    renderAll();
     toast("Saved. Agent files updated.");
   } catch (e) { toast(e.message, true); }
   $("#save").disabled = false;
